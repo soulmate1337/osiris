@@ -85,8 +85,9 @@ services:
       World__ServerID: "1"
       World__Db__GameConnectionString: "Server=mssql,1433;Database=TGame_gsp;User ID=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;Encrypt=False"
       World__Db__GlobalConnectionString: "Server=mssql,1433;Database=TGlobal_gsp;User ID=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;Encrypt=False"
+    # Server-to-server only, on loopback: the map and control servers reach it over the compose network.
     ports:
-      - "3816:3816"
+      - "127.0.0.1:3816:3816"
     restart: unless-stopped
 
   # Patch server (Servers/TPatchSvr.Net). The launcher connects here first; the server replies with the
@@ -139,8 +140,9 @@ services:
       Control__Servers__0__Type: "3"       # SVRGRP_WORLDSVR
       Control__Servers__0__ServerId: "1"
       Control__Servers__0__Name: "TWORLD_GSP"
+    # Server-to-server only, on loopback: its GM command relay stays off the internet (an admin tool goes through an SSH tunnel).
     ports:
-      - "3615:3615"
+      - "127.0.0.1:3615:3615"
     restart: unless-stopped
 
   # Map server (Servers/TMapSvr.Net). The per-map/zone game server: listens for game clients on 5816 and

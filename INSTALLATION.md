@@ -226,10 +226,10 @@ alone: Git LFS is not needed on the server.
    ```
 
 4. **Deploy**, then open the game ports in the server's firewall (and the provider's, if it has one):
-   **4816, 3816, 5816, 3716, 3615** (TCP). They are plain TCP, not HTTP: no Easypanel domain is needed.
+   **4816, 5816, 3716** (TCP: login, map, patch). They are plain TCP, not HTTP: no Easypanel domain is needed.
 5. **Connect** from Windows: `TClient.exe <the server's IP> 4816`.
 
-The database port (11433) only listens on the server itself, and every container restarts after a
+The database (11433), world (3816) and control (3615) ports only listen on the server itself, and every container restarts after a
 reboot. Easypanel's own ports (80, 443, 3000) don't clash with the game.
 
 ---
