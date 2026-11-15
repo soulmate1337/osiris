@@ -1,0 +1,53 @@
+<Solution>
+  <Folder Name="/Servers/TLoginSvr.Net/">
+    <Project Path="Servers/TLoginSvr.Net/TLogin.Data.Tests/TLogin.Data.Tests.csproj" />
+    <Project Path="Servers/TLoginSvr.Net/TLogin.Data/TLogin.Data.csproj" />
+    <Project Path="Servers/TLoginSvr.Net/TLogin.Protocol.Tests/TLogin.Protocol.Tests.csproj" />
+    <Project Path="Servers/TLoginSvr.Net/TLogin.Protocol/TLogin.Protocol.csproj" />
+    <Project Path="Servers/TLoginSvr.Net/TLogin.Server.Tests/TLogin.Server.Tests.csproj" />
+    <Project Path="Servers/TLoginSvr.Net/TLogin.Server/TLogin.Server.csproj" />
+  </Folder>
+  <Folder Name="/Servers/TWorldSvr.Net/">
+    <Project Path="Servers/TWorldSvr.Net/TWorld.Data.Tests/TWorld.Data.Tests.csproj" />
+    <Project Path="Servers/TWorldSvr.Net/TWorld.Data/TWorld.Data.csproj" />
+    <Project Path="Servers/TWorldSvr.Net/TWorld.Protocol.Tests/TWorld.Protocol.Tests.csproj" />
+    <Project Path="Servers/TWorldSvr.Net/TWorld.Protocol/TWorld.Protocol.csproj" />
+    <Project Path="Servers/TWorldSvr.Net/TWorld.Server.Tests/TWorld.Server.Tests.csproj" />
+    <Project Path="Servers/TWorldSvr.Net/TWorld.Server/TWorld.Server.csproj" />
+  </Folder>
+  <Folder Name="/Servers/TMapSvr.Net/">
+    <Project Path="Servers/TMapSvr.Net/TMap.Data.Tests/TMap.Data.Tests.csproj" />
+    <Project Path="Servers/TMapSvr.Net/TMap.Data/TMap.Data.csproj" />
+    <Project Path="Servers/TMapSvr.Net/TMap.Protocol.Tests/TMap.Protocol.Tests.csproj" />
+    <Project Path="Servers/TMapSvr.Net/TMap.Protocol/TMap.Protocol.csproj" />
+    <Project Path="Servers/TMapSvr.Net/TMap.Server.Tests/TMap.Server.Tests.csproj" />
+    <Project Path="Servers/TMapSvr.Net/TMap.Server/TMap.Server.csproj" />
+  </Folder>
+  <Folder Name="/Servers/TPatchSvr.Net/">
+    <Project Path="Servers/TPatchSvr.Net/TPatch.Data/TPatch.Data.csproj" />
+    <Project Path="Servers/TPatchSvr.Net/TPatch.Protocol.Tests/TPatch.Protocol.Tests.csproj" />
+    <Project Path="Servers/TPatchSvr.Net/TPatch.Protocol/TPatch.Protocol.csproj" />
+    <Project Path="Servers/TPatchSvr.Net/TPatch.Server.Tests/TPatch.Server.Tests.csproj" />
+    <Project Path="Servers/TPatchSvr.Net/TPatch.Server/TPatch.Server.csproj" />
+  </Folder>
+  <Folder Name="/Servers/TControlSvr.Net/">
+    <Project Path="Servers/TControlSvr.Net/TControl.Data.Tests/TControl.Data.Tests.csproj" />
+    <Project Path="Servers/TControlSvr.Net/TControl.Data/TControl.Data.csproj" />
+    <Project Path="Servers/TControlSvr.Net/TControl.Protocol.Tests/TControl.Protocol.Tests.csproj" />
+    <Project Path="Servers/TControlSvr.Net/TControl.Protocol/TControl.Protocol.csproj" />
+    <Project Path="Servers/TControlSvr.Net/TControl.Server.Tests/TControl.Server.Tests.csproj" />
+    <Project Path="Servers/TControlSvr.Net/TControl.Server/TControl.Server.csproj" />
+  </Folder>
+  <Folder Name="/Servers/TBot/">
+    <Project Path="Servers/TBot/TBot.Tests/TBot.Tests.csproj" />
+    <Project Path="Servers/TBot/TBot.csproj" />
+  </Folder>
+  <Folder Name="/Tools/">
+    <Project Path="Tools/ClassicPort/ClassicPort.csproj" />
+    <Project Path="Tools/GenesisPort/GenesisPort.csproj" />
+    <Project Path="Tools/OfficialPort/OfficialPort.csproj" />
+    <Project Path="Tools/TLauncher.Core/TLauncher.Core.csproj" />
+    <Project Path="Tools/TLauncher.Net/TLauncher.Net.csproj" />
+    <Project Path="Tools/TLauncher.Wpf/TLauncher.Wpf.csproj" />
+  </Folder>
+</Solution>

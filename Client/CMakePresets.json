@@ -16,7 +16,16 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_C_COMPILER": "cl",
-        "CMAKE_CXX_COMPILER": "cl"
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      },
+      "architecture": {
+        "value": "x86",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
       }
     },
     {
@@ -29,7 +38,16 @@
         "CMAKE_C_COMPILER": "clang-cl",
         "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_C_COMPILER_TARGET": "i686-pc-windows-msvc",
-        "CMAKE_CXX_COMPILER_TARGET": "i686-pc-windows-msvc"
+        "CMAKE_CXX_COMPILER_TARGET": "i686-pc-windows-msvc",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      },
+      "architecture": {
+        "value": "x86",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
       }
     },
     {
@@ -40,7 +58,16 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_C_COMPILER": "cl",
-        "CMAKE_CXX_COMPILER": "cl"
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      },
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
       }
     },
     {
@@ -53,7 +80,16 @@
         "CMAKE_C_COMPILER": "clang-cl",
         "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_C_COMPILER_TARGET": "x86_64-pc-windows-msvc",
-        "CMAKE_CXX_COMPILER_TARGET": "x86_64-pc-windows-msvc"
+        "CMAKE_CXX_COMPILER_TARGET": "x86_64-pc-windows-msvc",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      },
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
       }
     },
     {
@@ -61,13 +97,18 @@
       "displayName": "Ninja + clang 18 + libc++, Linux x64 (bgfx), build in ~/build/tclient-linux (see build-linux.sh)",
       "generator": "Ninja",
       "binaryDir": "$env{HOME}/build/tclient-linux",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_C_COMPILER": "clang-18",
         "CMAKE_CXX_COMPILER": "clang++-18",
         "CMAKE_CXX_FLAGS": "-stdlib=libc++",
-        "CMAKE_EXE_LINKER_FLAGS": "-stdlib=libc++ --ld-path=/usr/bin/ld.lld-18"
+        "CMAKE_EXE_LINKER_FLAGS": "-stdlib=libc++ --ld-path=/usr/bin/ld.lld-18",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     },
     {
@@ -81,12 +122,34 @@
     }
   ],
   "buildPresets": [
-    { "name": "vs-x86", "configurePreset": "vs-x86", "configuration": "Release" },
-    { "name": "msvc-x86", "configurePreset": "msvc-x86" },
-    { "name": "clang-x86", "configurePreset": "clang-x86" },
-    { "name": "msvc-x64", "configurePreset": "msvc-x64" },
-    { "name": "clang-x64", "configurePreset": "clang-x64" },
-    { "name": "clang-nod3d9-x64", "configurePreset": "clang-nod3d9-x64" },
-    { "name": "linux-clang", "configurePreset": "linux-clang" }
+    {
+      "name": "vs-x86",
+      "configurePreset": "vs-x86",
+      "configuration": "Release"
+    },
+    {
+      "name": "msvc-x86",
+      "configurePreset": "msvc-x86"
+    },
+    {
+      "name": "clang-x86",
+      "configurePreset": "clang-x86"
+    },
+    {
+      "name": "msvc-x64",
+      "configurePreset": "msvc-x64"
+    },
+    {
+      "name": "clang-x64",
+      "configurePreset": "clang-x64"
+    },
+    {
+      "name": "clang-nod3d9-x64",
+      "configurePreset": "clang-nod3d9-x64"
+    },
+    {
+      "name": "linux-clang",
+      "configurePreset": "linux-clang"
+    }
   ]
 }

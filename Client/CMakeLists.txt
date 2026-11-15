@@ -61,7 +61,9 @@ add_subdirectory(TClient)
 # Copy TClient.exe into Game/ after each build, like the MSBuild project (OutDir=..\..\Game\).
 option(TCLIENT_DEPLOY_TO_GAME "Copy TClient.exe into the Game folder after building" OFF)
 if(TCLIENT_DEPLOY_TO_GAME)
-    add_custom_command(TARGET TClient POST_BUILD
+    # A target of its own: add_custom_command(TARGET ...) must sit in TClient's own directory.
+    add_custom_target(TClientDeploy ALL
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:TClient>" "${TCLIENT_ROOT}/Game/TClient.exe"
+        DEPENDS TClient
         COMMENT "Deploying TClient.exe to Game/")
 endif()

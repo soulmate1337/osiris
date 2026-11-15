@@ -1,0 +1,30 @@
+{
+  // .NET: one solution with every server, TBot and the tools (C# Dev Kit opens it).
+  "dotnet.defaultSolution": "osiris.slnx",
+
+  // C++ client: CMake Tools reads Client/CMakePresets.json. The msvc-* presets enter the
+  // Visual Studio developer environment themselves (architecture/toolset "external").
+  "cmake.sourceDirectory": "${workspaceFolder}/Client",
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": false,
+  "cmake.options.statusBarVisibility": "visible",
+
+  // IntelliSense from the compile commands CMake writes for the active preset.
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/build/msvc-x86/compile_commands.json",
+
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true
+  },
+  "search.exclude": {
+    "build/**": true,
+    "Game/**": true,
+    "Lib/3rdParty/**": true
+  },
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/Game/**": true,
+    "**/Lib/3rdParty/**": true
+  }
+}

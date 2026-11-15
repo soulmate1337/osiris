@@ -1,0 +1,171 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Client: TClient (msvc-x86)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/msvc-x86/bin/TClient.exe",
+      "args": [
+        "127.0.0.1",
+        "4816"
+      ],
+      "cwd": "${workspaceFolder}/Game",
+      "console": "integratedTerminal",
+      "preLaunchTask": "Client: Build (msvc-x86)"
+    },
+    {
+      "name": "Server: Login",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TLoginSvr.Net/TLogin.Server/bin/Debug/net10.0/TLogin.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TLoginSvr.Net/TLogin.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    },
+    {
+      "name": "Server: World",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TWorldSvr.Net/TWorld.Server/bin/Debug/net10.0/TWorld.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TWorldSvr.Net/TWorld.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    },
+    {
+      "name": "Server: Map",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TMapSvr.Net/TMap.Server/bin/Debug/net10.0/TMap.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TMapSvr.Net/TMap.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    },
+    {
+      "name": "Server: Patch",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TPatchSvr.Net/TPatch.Server/bin/Debug/net10.0/TPatch.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TPatchSvr.Net/TPatch.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    },
+    {
+      "name": "Server: Control",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TControlSvr.Net/TControl.Server/bin/Debug/net10.0/TControl.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TControlSvr.Net/TControl.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    },
+    {
+      "name": "TBot",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TBot/bin/Debug/net10.0/TBot.dll",
+      "cwd": "${workspaceFolder}/Servers/TBot",
+      "console": "integratedTerminal",
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    },
+    {
+      "name": "Server: Login (no build)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TLoginSvr.Net/TLogin.Server/bin/Debug/net10.0/TLogin.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TLoginSvr.Net/TLogin.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "presentation": {
+        "hidden": true
+      }
+    },
+    {
+      "name": "Server: World (no build)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TWorldSvr.Net/TWorld.Server/bin/Debug/net10.0/TWorld.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TWorldSvr.Net/TWorld.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "presentation": {
+        "hidden": true
+      }
+    },
+    {
+      "name": "Server: Map (no build)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TMapSvr.Net/TMap.Server/bin/Debug/net10.0/TMap.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TMapSvr.Net/TMap.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "presentation": {
+        "hidden": true
+      }
+    },
+    {
+      "name": "Server: Patch (no build)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TPatchSvr.Net/TPatch.Server/bin/Debug/net10.0/TPatch.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TPatchSvr.Net/TPatch.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "presentation": {
+        "hidden": true
+      }
+    },
+    {
+      "name": "Server: Control (no build)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Servers/TControlSvr.Net/TControl.Server/bin/Debug/net10.0/TControl.Server.dll",
+      "cwd": "${workspaceFolder}/Servers/TControlSvr.Net/TControl.Server",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "presentation": {
+        "hidden": true
+      }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "All servers (Login + World + Map + Patch + Control)",
+      "configurations": [
+        "Server: Control (no build)",
+        "Server: World (no build)",
+        "Server: Login (no build)",
+        "Server: Map (no build)",
+        "Server: Patch (no build)"
+      ],
+      "stopAll": true,
+      "preLaunchTask": "Servers: Build all (.NET, Debug)"
+    }
+  ]
+}
