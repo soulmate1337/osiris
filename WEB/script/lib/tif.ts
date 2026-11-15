@@ -11,6 +11,7 @@ import fs from "node:fs";
 
 const IMAGELIST = 0x0a;
 const NULL_ID = 0xffffffff;
+const TIF_V2_MAGIC = -2;
 
 /** Returns index -> sprite id (null for empty slots). */
 export function loadIconList(tifPath: string): (number | null)[] {
@@ -28,6 +29,14 @@ export function loadIconList(tifPath: string): (number | null)[] {
   };
 
   let best: { count: number; sprites: number[] } | null = null;
+  // v2 (Tools/UiEditor/src/tif/tif.ts): child lists shared by several image lists, stored first.
+  const shared: number[][] = [];
+  const consider = (type: number, sprites: number[]) => {
+    // The item-slot list is the IMAGELIST with the most children.
+    if (type === IMAGELIST && (!best || sprites.length > best.count)) {
+      best = { count: sprites.length, sprites };
+    }
+  };
 
   function node(): number {
     u32(); // dwID
@@ -45,19 +54,22 @@ export function loadIconList(tifPath: string): (number | null)[] {
     const txlen = i32();
     if (txlen > 0) p += txlen;
     const childCount = i32();
-    const childSprites: number[] | null = type === IMAGELIST ? new Array<number>(childCount) : null;
-    for (let i = 0; i < childCount; i++) {
-      const cImg0 = node();
-      if (childSprites) childSprites[i] = cImg0;
-    }
-    // The item-slot list is the IMAGELIST with the most children.
-    if (type === IMAGELIST && childSprites && (!best || childCount > best.count)) {
-      best = { count: childCount, sprites: childSprites };
-    }
+    // v2: a negative count is a shared list, -count-1.
+    consider(type, childCount < 0 ? (shared[-(childCount + 1)] ?? []) : list(childCount));
     return img0;
   }
 
-  const frameCount = i32();
+  function list(n: number): number[] {
+    const sprites = new Array<number>(n);
+    for (let i = 0; i < n; i++) sprites[i] = node();
+    return sprites;
+  }
+
+  let frameCount = i32();
+  if (frameCount === TIF_V2_MAGIC) {
+    for (let i = 0, n = i32(); i < n; i++) shared.push(list(i32()));
+    frameCount = i32();
+  }
   for (let i = 0; i < frameCount; i++) node();
 
   if (!best) throw new Error("No item-slot image list found in " + tifPath);
