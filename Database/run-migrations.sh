@@ -9,6 +9,11 @@ set -euo pipefail
 SQLCMD=/opt/mssql-tools18/bin/sqlcmd
 HOST="${SQL_HOST:-mssql}"
 PW="${SA_PASSWORD:?SA_PASSWORD must be set}"
+# The address game clients use to reach this host (TIPADDR, handed back on CS_START).
+PUBLIC_IP="${PUBLIC_IP:-127.0.0.1}"
+if ! [[ "$PUBLIC_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+  echo "PUBLIC_IP must be an IPv4 address, got '$PUBLIC_IP'." >&2; exit 1
+fi
 
 # sqlcmd helper: -C trust cert, -b return error code on SQL error.
 sql() { "$SQLCMD" -S "$HOST" -U sa -P "$PW" -C -b "$@"; }
@@ -46,8 +51,8 @@ for f in /Database/migrations/*.sql; do
   if [ "$cnt" = "0" ]; then
     echo "  applying $name"
     # -v SA_PASSWORD=... lets a migration reference the .env SA password as '$(SA_PASSWORD)'
-    # instead of hardcoding the secret in the committed .sql file.
-    sql -v SA_PASSWORD="$PW" -i "$f"
+    # instead of hardcoding the secret in the committed .sql file; PUBLIC_IP likewise.
+    sql -v SA_PASSWORD="$PW" -v PUBLIC_IP="$PUBLIC_IP" -i "$f"
     sql -d TGlobal_gsp -Q "INSERT INTO dbo._SchemaMigrations (Id) VALUES (N'$name');"
     applied_any=1
   else
@@ -55,5 +60,9 @@ for f in /Database/migrations/*.sql; do
   fi
 done
 if [ "$applied_any" -eq 0 ]; then echo "  (no pending migrations)"; fi
+
+# Every start, not as a migration: a migration runs once, and the host's address can change.
+echo "== Public address: $PUBLIC_IP =="
+sql -d TGlobal_gsp -Q "UPDATE dbo.TIPADDR SET szIPAddr = '$PUBLIC_IP';"
 
 echo "Import + migrations complete."

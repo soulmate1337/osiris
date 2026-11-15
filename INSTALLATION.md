@@ -45,8 +45,8 @@ a few bytes:
 
 ## Step 3 — Start the servers
 
-1. **Choose a database password.** Create a file named **`.env`** at the root of the project
-   (next to `docker-compose.yml`) containing one line:
+1. **Choose a database password.** Copy **`.env.example`** to **`.env`** at the root of the project
+   (next to `docker-compose.yml`) and set:
 
    ```
    SA_PASSWORD=YourStrong!Passw0rd
@@ -55,10 +55,12 @@ a few bytes:
    SQL Server needs a strong password (8+ characters, with upper case, lower case, digits and symbols).
    This file is private, so never commit it.
 
-2. **Set your IP address.** Open `Database\migrations\002_local_network_config.sql` and replace the IP
-   in `SET szIPAddr = '...'` with:
-   - `127.0.0.1` if you play on this same PC, or
-   - this PC's LAN IP (e.g. `192.168.1.20`) if other PCs on your network will connect.
+2. **Set your IP address.** In the same `.env`, set `PUBLIC_IP` to:
+   - `127.0.0.1` if you play on this same PC (the default), or
+   - this PC's LAN IP (e.g. `192.168.1.20`) if other PCs on your network will connect, or
+   - the server's public IP if players connect over the internet.
+
+   It is written into the database on every start: after changing it, run `docker compose up -d`.
 
 3. **Start everything:**
 
@@ -174,6 +176,64 @@ touching the file, set the `TCLIENT_RENDERER` environment variable to one of the
 
 ---
 
+## Working in VS Code (instead of Visual Studio)
+
+You don't need the Visual Studio IDE: the **Visual Studio Build Tools** (compiler only) and the
+**.NET 10 SDK** are enough. From an administrator PowerShell:
+
+```powershell
+winget install --id Microsoft.DotNet.SDK.10 -e
+winget install --id Microsoft.VisualStudio.BuildTools -e --override "--quiet --wait --norestart --config $PWD\.vsconfig --add Microsoft.VisualStudio.Workload.VCTools"
+```
+
+Then open the repo root in VS Code and install the recommended extensions it offers
+(`.vscode/extensions.json`: C/C++, CMake Tools, C# Dev Kit…).
+
+| I want to… | In VS Code |
+|---|---|
+| Build the client | `Ctrl+Shift+B` (task *Client: Build (msvc-x86)*, runs `Client\build.ps1`) |
+| Build the client and copy it into `Game\` | Task *Client: Build + Deploy to Game (msvc-x86)* |
+| Build all .NET servers, TBot and tools | Task *Servers: Build all (.NET, Debug)* (`osiris.slnx`) |
+| Run the tests | Task *Servers: Test all (.NET)* or the Testing panel |
+| Debug the client | Run and Debug → *Client: TClient (msvc-x86)* |
+| Debug a server | Run and Debug → *Server: Login* / *World* / *Map*… or *All servers* (needs the database: task *Docker: Start database only*) |
+
+CMake Tools also works directly with `Client/CMakePresets.json` (pick the `msvc-x86` preset in the
+status bar); it enters the Visual Studio developer environment by itself.
+
+---
+
+## Running the servers on a Linux server (Easypanel)
+
+The stack runs the same way on a Linux server with Docker, for example as an
+[Easypanel](https://easypanel.io) **Compose** service. The server images build from the sources
+alone: Git LFS is not needed on the server.
+
+1. **Put the database baselines outside the checkout.** Easypanel replaces the checkout on each
+   deploy, so copy `TGLOBAL_RAGEZONE.bak` and `TGAME_RAGEZONE.bak` to a folder of their own, e.g.:
+
+   ```bash
+   scp TGLOBAL_RAGEZONE.bak TGAME_RAGEZONE.bak user@server:/opt/osiris/backups/
+   ```
+
+2. **Create a Compose service** from this Git repository, with `docker-compose.yml` as the compose file.
+3. **Set the environment** (Easypanel writes it to the service's `.env`):
+
+   ```
+   SA_PASSWORD=<a new strong password for this server>
+   PUBLIC_IP=<the server's public IP>
+   BACKUP_DIR=/opt/osiris/backups
+   ```
+
+4. **Deploy**, then open the game ports in the server's firewall (and the provider's, if it has one):
+   **4816, 3816, 5816, 3716, 3615** (TCP). They are plain TCP, not HTTP: no Easypanel domain is needed.
+5. **Connect** from Windows: `TClient.exe <the server's IP> 4816`.
+
+The database port (11433) only listens on the server itself, and every container restarts after a
+reboot. Easypanel's own ports (80, 443, 3000) don't clash with the game.
+
+---
+
 ## Everyday use
 
 | I want to… | Command |
@@ -194,7 +254,7 @@ touching the file, set the `TCLIENT_RENDERER` environment variable to one of the
 |---|---|
 | The game crashes right at startup | The big files are missing. Run `git lfs pull` (Step 2). |
 | The game opens then closes | Launch it with the address: `TClient.exe 127.0.0.1 4816`. |
-| Login works but the game hangs or can't enter the world | The IP in migration `002` is wrong (Step 3.2). Fix it, then reset: `docker compose down -v` and `docker compose up -d`. |
+| Login works but the game hangs or can't enter the world | `PUBLIC_IP` in `.env` is wrong (Step 3.2). Fix it, then `docker compose up -d`. |
 | Servers don't start | Check the database setup: `docker compose logs mssql-importer`. Usually fixed by `docker compose down -v` and `docker compose up -d`. |
 | Nothing works after a reboot | Docker Desktop isn't running, or the containers are stopped. Start Docker, then `docker compose up -d`. |
 | Can't log in | Wait 1–2 minutes after `docker compose up`, since the servers load game data at boot. Check with `docker compose logs loginsvr`. |

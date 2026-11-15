@@ -11,8 +11,11 @@ name: araz
 #
 #   docker compose up --build
 #
-# SA_PASSWORD is read from the .env file next to this compose file.
-# The .bak baselines and the Database/ folder live here at the repo root.
+# Settings come from the .env file next to this compose file (see .env.example):
+#   SA_PASSWORD  (required) the SQL Server sa password
+#   PUBLIC_IP    the address game clients use to reach this host (default 127.0.0.1). Written into
+#                TGlobal_gsp.dbo.TIPADDR on every start, so changing it only needs a restart.
+#   BACKUP_DIR   the folder holding TGLOBAL_RAGEZONE.bak / TGAME_RAGEZONE.bak (default: the repo root)
 
 services:
   mssql:
@@ -22,12 +25,15 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${SA_PASSWORD}
       MSSQL_PID: Developer
+    # Only on this host's loopback: Docker's published ports bypass ufw, and the database must not be
+    # reachable from outside. host 11433 -> container 1433 (avoids clashing with a local SQL on 1433)
     ports:
-      - "11433:1433"          # host 11433 -> container 1433 (avoids clashing with a local SQL on 1433)
+      - "127.0.0.1:11433:1433"
     volumes:
       - mssql-data:/var/opt/mssql
-      - ./TGLOBAL_RAGEZONE.bak:/backups/TGLOBAL_RAGEZONE.bak:ro
-      - ./TGAME_RAGEZONE.bak:/backups/TGAME_RAGEZONE.bak:ro
+      - ${BACKUP_DIR:-.}/TGLOBAL_RAGEZONE.bak:/backups/TGLOBAL_RAGEZONE.bak:ro
+      - ${BACKUP_DIR:-.}/TGAME_RAGEZONE.bak:/backups/TGAME_RAGEZONE.bak:ro
+    restart: unless-stopped
 
   # Restores the databases on first boot (idempotent), then applies every Database/migrations/*.sql that
   # has not been applied yet. Reuses the server image, which bundles sqlcmd at /opt/mssql-tools18/bin.
@@ -38,6 +44,7 @@ services:
       - mssql
     environment:
       SA_PASSWORD: ${SA_PASSWORD}
+      PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}
       SQL_HOST: mssql
     volumes:
       - ./Database:/Database:ro
@@ -58,6 +65,7 @@ services:
       Login__Db__GameConnectionStringsByDsn__TGAME_GSP: "Server=mssql,1433;Database=TGame_gsp;User ID=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;Encrypt=False"
     ports:
       - "4816:4816"
+    restart: unless-stopped
 
   # World server. Accept-only inter-server hub; `World__Port` overrides its 3815 default to 3816 so it
   # matches the map server's `WorldIp:WorldPort` default. `mapsvr` and `controlsvr` below are its peers
@@ -79,6 +87,7 @@ services:
       World__Db__GlobalConnectionString: "Server=mssql,1433;Database=TGlobal_gsp;User ID=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;Encrypt=False"
     ports:
       - "3816:3816"
+    restart: unless-stopped
 
   # Patch server (Servers/TPatchSvr.Net). The launcher connects here first; the server replies with the
   # download base URL + login endpoint + the list of patch files newer than the client's version (from
@@ -98,10 +107,11 @@ services:
       # Patch tables + topology procs live in TGlobal (TLoadService / TVERSION / TPREVERSION / TUSER_INTERFACE).
       Patch__Db__ConnectionString: "Server=mssql,1433;Database=TGlobal_gsp;User ID=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;Encrypt=False"
       # Login endpoint handed to clients when TLoadService has no topology row (else the DB value wins).
-      Patch__LoginAddress: "127.0.0.1"
+      Patch__LoginAddress: "${PUBLIC_IP:-127.0.0.1}"
       Patch__LoginPort: "4816"
     ports:
       - "3716:3716"
+    restart: unless-stopped
 
   # Control server (Servers/TControlSvr.Net). Connects OUT to the world server, registers via
   # CT_CTRLSVR_REQ, and would relay GM commands from an admin tool. The DB gives it operator auth + the
@@ -131,6 +141,7 @@ services:
       Control__Servers__0__Name: "TWORLD_GSP"
     ports:
       - "3615:3615"
+    restart: unless-stopped
 
   # Map server (Servers/TMapSvr.Net). The per-map/zone game server: listens for game clients on 5816 and
   # dials the world on 3816, completing the map↔world handshake. This is the service that makes the stack
@@ -161,6 +172,7 @@ services:
       Serilog__MinimumLevel__Default: "Debug"
     ports:
       - "5816:5816"
+    restart: unless-stopped
 
 volumes:
   mssql-data:
