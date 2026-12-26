@@ -66,6 +66,34 @@ public sealed partial class MapService
         Teleport(s, ch, channel, mapId, x, y, z);
     }
 
+    private const uint OperatorMoneyMax = 100_000;
+
+    /// <summary>Not in the C++: an operator's line <c>!gold n</c>, <c>!silver n</c> or <c>!copper n</c> gives it that money. TRUE when the
+    /// line was such a command: nobody sees it then. Anyone else's line stays an ordinary line.</summary>
+    private bool OperatorCommand(ClientSession s, Character ch, string talk)
+    {
+        if (!s.IsMain || !IsOperator(ch.CharId)) return false;
+        // The client puts the length of the item links in front of a typed line: eight hex digits.
+        if (talk.Length > 8 && talk[8] == '!' && talk.AsSpan(0, 8).IndexOfAnyExcept("0123456789ABCDEFabcdef") < 0) talk = talk[8..];
+
+        string[] words = talk.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length != 2) return false;
+        long unit = words[0].ToLowerInvariant() switch
+        {
+            "!gold" => (long)Character.MoneyMultiply * Character.MoneyMultiply,
+            "!silver" => Character.MoneyMultiply,
+            "!copper" => 1,
+            _ => 0,
+        };
+        if (unit == 0) return false;
+        if (!uint.TryParse(words[1], out uint amount) || amount is 0 or > OperatorMoneyMax) return true;
+
+        ch.EarnMoney(amount * unit);
+        SendCS_MONEY_ACK(s, ch);
+        _log.LogInformation("Operator {Char} took {Amount} {Unit}.", ch.CharId, amount, words[0][1..]);
+        return true;
+    }
+
     /// <summary>C++ <c>OnCS_CMMOVETOUSER_REQ</c> → <c>SendCT_USERPOSITION_ACK</c>: the world asks the player's map where it is, and
     /// moves the GM there (<c>MW_USERPOSITION_REQ</c> → <c>CT_USERMOVE_ACK</c>).</summary>
     private void OnCS_CMMOVETOUSER_REQ(ClientSession s, PacketReader r)
