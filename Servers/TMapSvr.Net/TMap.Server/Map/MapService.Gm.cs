@@ -69,10 +69,9 @@ public sealed partial class MapService
     private const uint OperatorMoneyMax = 100_000;
 
     /// <summary>Not in the C++: an operator's line <c>!gold n</c>, <c>!silver n</c> or <c>!copper n</c> gives it that money. TRUE when the
-    /// line was such a command: nobody sees it then. Anyone else's line stays an ordinary line.</summary>
+    /// line was such a command: nobody else sees it. Anyone who is not an operator gets told so, with the character's id and name.</summary>
     private bool OperatorCommand(ClientSession s, Character ch, string talk)
     {
-        if (!s.IsMain || !IsOperator(ch.CharId)) return false;
         // The client puts the length of the item links in front of a typed line: eight hex digits.
         if (talk.Length > 8 && talk[8] == '!' && talk.AsSpan(0, 8).IndexOfAnyExcept("0123456789ABCDEFabcdef") < 0) talk = talk[8..];
 
@@ -86,6 +85,13 @@ public sealed partial class MapService
             _ => 0,
         };
         if (unit == 0) return false;
+        if (!s.IsMain || !IsOperator(ch.CharId))
+        {
+            string why = $"{words[0]}: not an operator (character {ch.CharId} \"{ch.Name}\", {_templates.Operators.Count} operators)";
+            _log.LogInformation("{Why}", why);
+            s.Send(BuildCS_CHAT_ACK(ChatGroup.Near, s.CharId, ch.Name, NetString(why)));
+            return true;
+        }
         if (!uint.TryParse(words[1], out uint amount) || amount is 0 or > OperatorMoneyMax) return true;
 
         ch.EarnMoney(amount * unit);
