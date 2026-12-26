@@ -40,6 +40,27 @@ public sealed class ControlWorker : BackgroundService
         _fileDeploy = fileDeploy;
     }
 
+    /// <summary>Pings the database until it answers, for up to two minutes; the last failure is thrown. After a
+    /// host reboot Docker starts every container at once (depends_on only holds for "compose up"), and SQL Server
+    /// needs a while to open its databases: a single try left the server running without them for good.</summary>
+    private async Task WaitForDbAsync(Func<CancellationToken, Task> ping, CancellationToken token)
+    {
+        var giveUp = DateTime.UtcNow.AddMinutes(2);
+        while (true)
+        {
+            try
+            {
+                await ping(token);
+                return;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && DateTime.UtcNow < giveUp)
+            {
+                _log.LogInformation("Waiting for the database ({Error}).", ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(3), token);
+            }
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var state = new ControlState { AutoStart = _opt.AutoStart };
@@ -50,7 +71,7 @@ public sealed class ControlWorker : BackgroundService
             db = new ControlDatabase(_opt.Db.GlobalConnectionString);
             try
             {
-                await db.PingAsync(stoppingToken);
+                await WaitForDbAsync(db.PingAsync, stoppingToken);
                 await LoadTopologyAsync(db, state, stoppingToken);
                 await LoadEventsAsync(db, state, stoppingToken);
                 try { state.CashItems.AddRange(await db.LoadCashShopItemsAsync(stoppingToken)); }

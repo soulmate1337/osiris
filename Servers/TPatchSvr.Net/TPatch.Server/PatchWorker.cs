@@ -33,6 +33,27 @@ public sealed class PatchWorker : BackgroundService
     // Group ID for the login service in the topology proc (SVRGRP_LOGINSVR from 4StoryDlg.h).
     private const byte SvrGrpLoginSvr = 2;
 
+    /// <summary>Pings the database until it answers, for up to two minutes; the last failure is thrown. After a
+    /// host reboot Docker starts every container at once (depends_on only holds for "compose up"), and SQL Server
+    /// needs a while to open its databases: a single try left the server running without them for good.</summary>
+    private async Task WaitForDbAsync(Func<CancellationToken, Task> ping, CancellationToken token)
+    {
+        var giveUp = DateTime.UtcNow.AddMinutes(2);
+        while (true)
+        {
+            try
+            {
+                await ping(token);
+                return;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && DateTime.UtcNow < giveUp)
+            {
+                _log.LogInformation("Waiting for the database ({Error}).", ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(3), token);
+            }
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         IPatchSource source = EmptyPatchSource.Instance;
@@ -44,7 +65,7 @@ public sealed class PatchWorker : BackgroundService
             var db = new PatchDatabase(_opt.Db.ConnectionString);
             try
             {
-                await db.PingAsync(stoppingToken);
+                await WaitForDbAsync(db.PingAsync, stoppingToken);
                 source = db;
                 if (_opt.ResolveLoginFromDb)
                 {

@@ -32,6 +32,27 @@ public sealed class MapWorker : BackgroundService
         _log = loggerFactory.CreateLogger<MapWorker>();
     }
 
+    /// <summary>Pings the database until it answers, for up to two minutes; the last failure is thrown. After a
+    /// host reboot Docker starts every container at once (depends_on only holds for "compose up"), and SQL Server
+    /// needs a while to open its databases: a single try left the server running without them for good.</summary>
+    private async Task WaitForDbAsync(Func<CancellationToken, Task> ping, CancellationToken token)
+    {
+        var giveUp = DateTime.UtcNow.AddMinutes(2);
+        while (true)
+        {
+            try
+            {
+                await ping(token);
+                return;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && DateTime.UtcNow < giveUp)
+            {
+                _log.LogInformation("Waiting for the database ({Error}).", ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(3), token);
+            }
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Must run before anything reads Channels: the config binder appends array elements to the
@@ -48,7 +69,7 @@ public sealed class MapWorker : BackgroundService
             try
             {
                 gameDb = new GameDatabase(_opt.Db.GameConnectionString);
-                await gameDb.PingAsync(stoppingToken);
+                await WaitForDbAsync(gameDb.PingAsync, stoppingToken);
                 _log.LogInformation("Game DB connected.");
             }
             catch (Exception ex)
