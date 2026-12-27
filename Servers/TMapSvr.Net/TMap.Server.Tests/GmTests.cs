@@ -118,6 +118,79 @@ public class GmTests
         Assert.Contains("not an operator (character 2 \"Bob\", 1 operators)", r.ReadString());
     }
 
+    private const ushort Sword = 500, Cloak = 501, Drink = 502;
+
+    private static async Task<(Setup X, Inven Bag, Func<string, Task<string>> Say)> OpenWithBag(byte slots = 6)
+    {
+        var x = await Open(t =>
+        {
+            t.Items[Sword] = new ItemTemplate(Sword, 0, new float[4], Type: 1, Kind: 1, CanGrade: 1, DuraMax: 80);
+            t.Items[Cloak] = new ItemTemplate(Cloak, 0, new float[4], Type: 2, Kind: 11, CanGrade: 1);
+            t.Items[Drink] = new ItemTemplate(Drink, 0, new float[4], Type: 7, Stack: 20);
+        });
+        x.G.Invens.Clear();
+        var bag = new Inven { InvenId = Proto.InvenDefault, SlotCount = slots };
+        x.G.Invens.Add(bag);
+        return (x, bag, async line =>
+        {
+            await Client(x.Sg, x.H, new PacketWriter(Msg.CS_CHAT_REQ).WriteString("Gina").WriteByte((byte)ChatGroup.Near).WriteUInt32(0).WriteString("").WriteString(line));
+            var r = new PacketReader(x.Cg.Last(Msg.CS_CHAT_ACK)!);
+            r.ReadByte(); r.ReadUInt32(); r.ReadString();
+            return r.ReadString();
+        });
+    }
+
+    [Fact]
+    public async Task AnOperator_GivesItselfAnItem_WithItsGrade()
+    {
+        var (x, bag, say) = await OpenWithBag();
+        Assert.Contains("item 500 +24", await say("00000000!item 500 24"));
+        var i = Assert.Single(bag.Items);
+        Assert.Equal((Sword, (byte)24, (byte)1, 80u, 80u), (i.TemplateId, i.Level, i.Count, i.DuraMax, i.DuraCur));
+        Assert.InRange(i.GradeEffect, 1, 39);
+        Assert.True(x.Cg.Has(Msg.CS_ADDITEM_ACK));
+        Assert.False(x.Cb.Has(Msg.CS_CHAT_ACK));
+
+        await say("!Item 500");
+        Assert.Equal((0, 0), (bag.Items[1].Level, bag.Items[1].GradeEffect));
+        await say("!item 500 +16");
+        Assert.Equal((16, 0), (bag.Items[2].Level, bag.Items[2].GradeEffect));
+    }
+
+    [Fact]
+    public async Task ForAnItemWithoutAGrade_TheNumberIsTheCount()
+    {
+        var (_, bag, say) = await OpenWithBag();
+        Assert.Contains("item 502 x50", await say("!item 502 50"));
+        Assert.Equal(new[] { 20, 20, 10 }, bag.Items.Select(i => (int)i.Count));
+        Assert.All(bag.Items, i => Assert.Equal(0, i.Level));
+    }
+
+    [Theory]
+    [InlineData("!item", "!item <id>")]
+    [InlineData("!item sword", "!item <id>")]
+    [InlineData("!item 9999", "no item 9999")]
+    [InlineData("!item 500 25", "from 0 to 24")]
+    [InlineData("!item 502 0", "from 1 to 255")]
+    [InlineData("!item 502 255", "bags are full")]
+    public async Task AWrongItemLine_GivesNothing_AndSaysWhy(string line, string answer)
+    {
+        var (_, bag, say) = await OpenWithBag();
+        Assert.Contains(answer, await say(line));
+        Assert.Empty(bag.Items);
+    }
+
+    [Fact]
+    public async Task AnyoneElsesItemLine_GivesNothing()
+    {
+        var (x, _, _) = await OpenWithBag();
+        int before = x.B.Invens.Sum(b => b.Items.Count);
+        await Client(x.Sb, x.H, new PacketWriter(Msg.CS_CHAT_REQ).WriteString("Bob").WriteByte((byte)ChatGroup.Near).WriteUInt32(0).WriteString("").WriteString("!item 500 24"));
+        Assert.Equal(before, x.B.Invens.Sum(b => b.Items.Count));
+        Assert.False(x.Cb.Has(Msg.CS_ADDITEM_ACK));
+        Assert.False(x.Cg.Has(Msg.CS_CHAT_ACK));
+    }
+
     [Fact]
     public async Task APlayersPosition_IsGivenForTheGm()
     {
