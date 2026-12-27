@@ -3814,6 +3814,9 @@ void CTClientWnd::SetMainFrame( TFrame *pFrame)
 	if( m_pMainFrame == &m_TNet && pFrame != &m_TNet )
 		m_TNet.ResetWndAni();
 
+	if (pFrame != &m_MainGame)
+		m_MainGame.ReleaseActionCamera();
+
 	m_pMainFrame = pFrame;
 
 	if( CTNationOption::JAPAN_IME || CTNationOption::TAIWAN_IME )

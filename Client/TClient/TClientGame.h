@@ -13,6 +13,32 @@ class CTClientGame : public CFrameGroup
 {
 public:
 	friend class CTClientWnd;
+
+private:
+	struct ActionCamera
+	{
+		bool enabled = false;
+		bool active = false;
+		bool assist = true;
+		bool loaded = false;
+		WORD groundKey = 0;
+		WORD repeating = 0;
+		bool leftConsumed = false;
+		bool rightConsumed = false;
+		CameraTarget aim;
+		CameraTarget next;
+	} m_actionCamera;
+
+	void UpdateActionCamera();
+	void ReleaseActionCamera();
+	void UpdateCameraAim();
+	void DrawCrosshair();
+	void CameraAttack();
+	CTClientObjBase* ResolveCameraTarget(CameraTarget target);
+	CPoint CameraCenter() const;
+	void ConfirmCameraGround();
+
+public:
 	static BOOL g_TestEnableFOG;
 
 public:
@@ -891,7 +917,7 @@ public:
 	void UseTSkill(
 		WORD wID,
 		BYTE bActivate,
-		BYTE bCheckGround);
+		BYTE bCheckGround, const CameraTarget* queued = nullptr);
 
 	void ClearSkillQueue();
 	void UseDodge();

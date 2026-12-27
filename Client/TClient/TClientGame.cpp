@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "Resource.h"
 #include "TClientWnd.h"
+#include "TClient.h"
+#include "CameraAim.h"
 #include "TItemUpDlg.h"
 #include "TItemUpGaugeDlg.h"
 #include "TItemRefineDlg.h"
@@ -1099,7 +1101,9 @@ void CTClientGame::CalcSCENE( DWORD dwTick)
 
 	if( !m_pMainChar->m_bActionLock && m_wNextSkillID )
 	{
-		UseTSkill( m_wNextSkillID, FALSE, TRUE);
+		const auto next = m_actionCamera.next;
+		m_actionCamera.next = {};
+		UseTSkill(m_wNextSkillID, FALSE, TRUE, next.valid ? &next : nullptr);
 		m_wNextSkillID = 0;
 	}
 
@@ -1125,7 +1129,8 @@ void CTClientGame::CalcSCENE( DWORD dwTick)
 		SKILLUSE SkillUse = *m_qSkillQueue.front();	
 		delete m_qSkillQueue.front();
 		m_qSkillQueue.pop();
-		UseTSkill(SkillUse.m_wID, SkillUse.m_bActivate, SkillUse.m_bCheckGround);
+		UseTSkill(SkillUse.m_wID, SkillUse.m_bActivate, SkillUse.m_bCheckGround,
+			SkillUse.cameraTarget.valid ? &SkillUse.cameraTarget : nullptr);
 	}
 	}
 	catch(...)
@@ -1361,6 +1366,185 @@ LPTEXTURESET CTClientGame::ImagesToTextures(DWORD dwID, BOOL bResetDevice, CD3DD
 	return pTextureSet;
 }
 
+CPoint CTClientGame::CameraCenter() const
+{
+	return CPoint(m_pDevice->m_option.m_dwScreenX / 2, m_pDevice->m_option.m_dwScreenY / 2);
+}
+
+void CTClientGame::ReleaseActionCamera()
+{
+	auto& camera = m_actionCamera;
+	if (!camera.active)
+		return;
+
+	CTachyonInput::SetCameraMouse(false);
+	camera.active = false;
+	if (m_pMainChar && m_pMainWnd->GetMainFrame() == this)
+		ResetTargetINFO(FALSE);
+	camera.aim = {};
+	camera.groundKey = 0;
+	if (m_pMainChar)
+		LoopSkillOFF();
+	camera.repeating = 0;
+	m_bGroundATK = FALSE;
+	m_vKEY.m_point = CTachyonInput::GetCursorPos();
+}
+
+void CTClientGame::UpdateActionCamera()
+{
+	auto& camera = m_actionCamera;
+	if (!camera.loaded)
+	{
+		camera.enabled = theApp.GetProfileInt("ActionCamera", "Enabled", 0) != 0;
+		camera.assist = theApp.GetProfileInt("ActionCamera", "Assist", 1) != 0;
+		camera.loaded = true;
+	}
+	if (!camera.enabled)
+		return;
+
+	bool blocked = m_pMainWnd->GetMainFrame() != this || !m_bUseMouseMove ||
+		!m_bUseKeyboardInput || m_pMainChar->IsDead() || m_pMainChar->m_bGhost ||
+		m_vTSCENE_PLAYER.IsRunning() || m_pTPOPUP->IsVisible() || GetCurEdit() || m_vDRAG.m_pIMAGE ||
+		CTachyonInput::IsKeyDown(VK_MBUTTON);
+
+	// Ignore persistent HUD layers, including ones above an open dialog.
+	for (int i = 0; !blocked && i < TFRAME_COUNT; ++i)
+	{
+		if (!m_vTFRAME[i] || !m_vTFRAME[i]->IsVisible())
+			continue;
+		switch (i)
+		{
+		case TFRAME_MAIN: case TFRAME_GAUGE: case TFRAME_SIEGEUI: case TFRAME_SIEGEEND:
+		case TFRAME_DETAIL_INFO: case TFRAME_CHAT_DETAIL_INFO: case TFRAME_DETAIL_NAME:
+		case TFRAME_EQUIP_DETAIL_INFO: case TFRAME_EQUIP_DETAIL_INFO_2:
+		case TFRAME_BOWSKILLS: case TFRAME_PREMIUMSKILLS: case TFRAME_BRPANNELS:
+		case TFRAME_BRTEAMS: case TFRAME_BRTRANKING: case TFRAME_SKYGARDEN_MAP:
+#ifdef NEW_IF
+		case TFRAME_POTIONS:
+#endif
+			break;
+		default:
+			blocked = true;
+		}
+	}
+	if (blocked || (!camera.active && (CTachyonInput::IsKeyDown(VK_LBUTTON) ||
+		CTachyonInput::IsKeyDown(VK_RBUTTON))) || !CTachyonInput::SetCameraMouse(true))
+	{
+		ReleaseActionCamera();
+		return;
+	}
+	camera.active = true;
+	m_vKEY.m_point = CameraCenter();
+	const CPoint motion = CTachyonInput::CameraMotion();
+	RotCameraX(motion.y);
+	RotCameraY(motion.x);
+	if (motion.x || motion.y)
+		m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
+}
+
+CTClientObjBase* CTClientGame::ResolveCameraTarget(CameraTarget target)
+{
+	if (!target.valid)
+		return nullptr;
+	if (target.type == OT_PC && target.id == m_pMainChar->m_dwID)
+		return m_pMainChar;
+	auto* obj = target.type == OT_NPC ? m_vMAP.FindTNPC(target.id) : FindOBJ(target.id, target.type);
+	return obj && !obj->m_bGARBAGE && obj->m_bCanSelected && CanDetect(m_pMainChar, obj) ? obj : nullptr;
+}
+
+void CTClientGame::UpdateCameraAim()
+{
+	auto& camera = m_actionCamera;
+	camera.aim = {};
+	const CPoint center = CameraCenter();
+	D3DXVECTOR3 eye = m_pCamera->GetCameraPosition(center.x, center.y);
+	D3DXVECTOR3 ray = m_pCamera->GetRayDirection(center.x, center.y);
+	D3DXVec3Normalize(&ray, &ray);
+	constexpr float halfDegree = .00872687f; // tan(0.5 degrees)
+	CameraAim::Hit best = {camera.assist ? halfDegree : 0.f, TARGET_DIST};
+	CTClientObjBase* preview = nullptr;
+	auto scan = [&](LPLISTTOBJBASE objects)
+	{
+		for (auto* obj : *objects)
+		{
+			if (obj == m_pMainChar || obj == m_pCtrlHost || obj->m_bGARBAGE || !obj->m_bCanSelected)
+				continue;
+			switch (obj->m_bType)
+			{
+			case OT_PC: case OT_MON: case OT_RECALL: case OT_COMPANION:
+			case OT_NPC: case OT_SWITCH: break;
+			default: continue;
+			}
+			const D3DXVECTOR3 offset = obj->GetPosition() - eye;
+			auto hit = CameraAim::measure(offset.x, offset.y, offset.z, obj->m_fSizeY,
+				obj->m_fRadius, ray.x, ray.y, ray.z);
+			if (hit.depth <= 0 || hit.depth > TARGET_DIST || !hit.betterThan(best) ||
+				!CanDetect(m_pMainChar, obj))
+				continue;
+
+			D3DXVECTOR3 point = obj->GetPosition();
+			point.y += obj->m_fSizeY * .5f;
+			float distance = 0.f;
+			if (m_vMAP.HitTest(&distance, &eye, &point, 0.f, 0.f, FALSE) && distance < hit.depth)
+				continue;
+			best = hit;
+			preview = obj;
+			camera.aim = {obj->m_dwID, obj->m_bType, true};
+		}
+	};
+	for (auto* bsp : m_vMAP.m_vDRAWBSP)
+		scan(&bsp->m_vTDRAW);
+	scan(&m_vMAP.m_vTDRAW);
+	// Only update the display. ResetTargetOBJ also cancels actions and trade.
+	ResetTargetINFO(preview, TRUE);
+}
+
+void CTClientGame::DrawCrosshair()
+{
+	auto* target = ResolveCameraTarget(m_actionCamera.aim);
+	DWORD color = 0xFFFFFFFF;
+	if (target)
+		color = target->m_bType == OT_NPC || target->m_bType == OT_SWITCH ? 0xFFFFCC44 :
+			m_pMainChar->IsAlliance(target) ? 0xFF55FFAA : 0xFFFF5555;
+
+	auto* device = m_pDevice->m_pDevice;
+	CD3DCamera hud;
+	hud.InitOrthoCamera(device, -1.f, 1.f, float(m_pDevice->m_option.m_dwScreenX), float(m_pDevice->m_option.m_dwScreenY));
+	hud.SetPosition(D3DXVECTOR3(0,.5f,0), D3DXVECTOR3(0,0,0), D3DXVECTOR3(0,0,1), FALSE);
+	hud.Activate(TRUE);
+	D3DXMATRIX world;
+	D3DXMatrixIdentity(&world);
+	device->SetTransform(D3DTS_WORLD, &world);
+	device->SetTexture(0, NULL);
+	device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+	device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+	device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+	device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+	device->SetRenderState(D3DRS_ZENABLE, FALSE);
+	device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+	device->SetFVF(T3DFVF_LPOINT);
+	LPOINT vertices[60];
+	int count = 0;
+	auto bar = [&](float x, float z, float w, float h, DWORD tint)
+	{
+		LPOINT a = {x-w,0,z+h,tint}, b = {x+w,0,z+h,tint};
+		LPOINT d = {x-w,0,z-h,tint}, e = {x+w,0,z-h,tint};
+		vertices[count++] = a; vertices[count++] = b; vertices[count++] = d;
+		vertices[count++] = d; vertices[count++] = b; vertices[count++] = e;
+	};
+	for (int outline = 1; outline >= 0; --outline)
+	{
+		const DWORD tint = outline ? 0xFF101010 : color;
+		bar(0,0,1.f+outline,1.f+outline,tint);
+		for (int sign = -1; sign <= 1; sign += 2)
+		{
+			bar(sign*8.f,0,3.f+outline,1.f+outline,tint);
+			bar(0,sign*8.f,1.f+outline,3.f+outline,tint);
+		}
+	}
+	device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, count/3, vertices, sizeof(LPOINT));
+}
+
 HRESULT CTClientGame::Render( DWORD dwTickCount)
 {
 	static DWORD dwPrevTick = GetTickCount();
@@ -1422,6 +1606,7 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 	
 
 	m_pCtrlHost = GetCtrlOBJ();
+	UpdateActionCamera();
 
 	if( m_vKEY.m_vSTATE[TKEY_ROT] && m_vKEY.m_vTICK[TKEY_ROT] + CLICK_DELAY < m_vKEY.m_dwTick )
 		m_pCtrlHost->m_nPITCH = (INT(m_pCamera->m_wCamPITCH) - INT(m_pCtrlHost->m_wPITCH) - 150) % 1800;
@@ -1654,6 +1839,8 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 		}
 
 		hr = TFrame::Render(dwTickCount);
+		if (m_actionCamera.active)
+			DrawCrosshair();
 	}
 
 	if( SUCCEEDED(hr) && m_vDRAG.m_pIMAGE )
@@ -2258,7 +2445,13 @@ void CTClientGame::ResetVisibleOBJ( DWORD dwTick)
 		m_vMAP.m_vDRAWBSP[i]->m_vTDRAW.sort(binary_draw());
 	m_vMAP.m_vTDRAW.sort(binary_draw());
 
-	ResetHitOBJ(m_vKEY.m_point, FALSE);
+	if (m_actionCamera.active)
+	{
+		m_pHIT = NULL;
+		UpdateCameraAim();
+	}
+	else
+		ResetHitOBJ(m_vKEY.m_point, FALSE);
 }
 
 void CTClientGame::UpdateItemUpGauge(DWORD dwTick)
@@ -4366,10 +4559,14 @@ void CTClientGame::CalcMainChar( DWORD dwTick)
 			nDirX--;
 	}
 
+	const bool strafe = m_actionCamera.active && CanControl();
+	if (strafe && (nDirX != 1 || nDirZ != 1))
+		m_pCtrlHost->m_nDIR = (int(m_wCamDIR) - int(m_pCtrlHost->m_wDIR) + 2700) % 1800 - 900;
+
 	nPITCH += m_pCtrlHost->m_nPITCH;
 	nDIR += m_pCtrlHost->m_nDIR;
 
-	BYTE bSIDE = m_vKEY.m_vSTATE[TKEY_ROT] || m_vKEY.m_vSTATE[TKEY_LSIDE] || m_vKEY.m_vSTATE[TKEY_RSIDE] ? TRUE : FALSE;
+	BYTE bSIDE = strafe || m_vKEY.m_vSTATE[TKEY_ROT] || m_vKEY.m_vSTATE[TKEY_LSIDE] || m_vKEY.m_vSTATE[TKEY_RSIDE] ? TRUE : FALSE;
 	if (bSIDE)
 	{
 
@@ -4557,7 +4754,7 @@ FLOAT CTClientGame::CalcCamera( DWORD dwTick)
 		m_nCamZOOM = 0;
 	}
 
-	if( !nCamRotX && !nCamRotY && !m_vKEY.m_vSTATE[TKEY_CAM_ROT] )
+	if( !m_actionCamera.enabled && !nCamRotX && !nCamRotY && !m_vKEY.m_vSTATE[TKEY_CAM_ROT] )
 		FixCamera(dwTick);
 	m_bCamFIX = m_pCtrlHost->m_wDIR == m_wCamDIR ? TRUE : FALSE;
 
@@ -4579,7 +4776,7 @@ FLOAT CTClientGame::CalcCamera( DWORD dwTick)
 
 	D3DXVECTOR3 vCAMPOS(
 		m_pCtrlHost->GetPositionX() - m_pCamera->m_vTarget.x,
-		m_pCtrlHost->GetPositionY() - m_pCamera->m_vTarget.y + m_pCamera->m_fCamHEIGHT,
+		m_pCtrlHost->GetPositionY() - m_pCamera->m_vTarget.y + m_pCamera->m_fCamHEIGHT + (m_actionCamera.enabled ? .45f : 0.f),
 		m_pCtrlHost->GetPositionZ() - m_pCamera->m_vTarget.z);
 
 	vCAMPOS += m_pCamera->m_vTOFFSET;
@@ -10669,6 +10866,7 @@ int CTClientGame::OnSessionMsg( CTachyonSession *pSession, CPacket *pPacket)
 
 void CTClientGame::ReleaseForTELEPORT()
 {
+	ReleaseActionCamera();
 	((CTClientObjBase *) m_pMainChar)->CalcTick( m_pDevice->m_pDevice, 0);
 	m_pCtrlHost = m_pMainChar;
 
@@ -10741,6 +10939,7 @@ void CTClientGame::ReleaseForTELEPORT()
 
 void CTClientGame::ReleaseGame()
 {
+	ReleaseActionCamera();
 	MAPTSWITCH::iterator itTSWITCH;
 	MAPMONSTER::iterator itMON;
 	MAPPLAYER::iterator itPC;
@@ -11511,7 +11710,21 @@ void CTClientGame::OnActivateKEY( WORD wSCAN)
 		}
 		break;
 
-	case TKEY_HOTKEY_ACTION		: DoDEFACTION(TRUE); break;
+	case TKEY_HOTKEY_ACTION:
+		if (m_actionCamera.active)
+		{
+			auto* obj = ResolveCameraTarget(m_actionCamera.aim);
+			if (obj && GetDifferencial(m_pMainChar->GetPositionMat(), obj->m_vWorld) <= TARGETUI_DIST &&
+				(obj->m_bType == OT_NPC || obj->m_bType == OT_SWITCH ||
+				(obj->m_bType == OT_MON && obj->IsDead())))
+			{
+				ResetTargetOBJ(obj);
+				DoDEFACTION(FALSE);
+			}
+		}
+		else
+			DoDEFACTION(TRUE);
+		break;
 	case TKEY_TRSCS_ME			:
 	case TKEY_TRSCS_F1			:
 	case TKEY_TRSCS_F2			:
@@ -11619,10 +11832,11 @@ void CTClientGame::OnActivateKEY( WORD wSCAN)
 	case TKEY_PSKILL10          : UsePremiumSkill(9); break;
 	case TKEY_PSKILL11          : UsePremiumSkill(10); break;
 	case TKEY_PSKILL12          : UsePremiumSkill(11); break;
-	case TKEY_PICK_NEXT			: PickNext(TPICK_ALIVE_ALL); break;
-	case TKEY_PICK_PLAYER       : PickNext(TPICK_ALIVE_PLAYER); break;
+	case TKEY_PICK_NEXT: if (!m_actionCamera.active) PickNext(TPICK_ALIVE_ALL); break;
+	case TKEY_PICK_PLAYER: if (!m_actionCamera.active) PickNext(TPICK_ALIVE_PLAYER); break;
 	case TKEY_PICK_NEXT_DEAD:
 		{
+			if (m_actionCamera.active) break;
 #ifdef TEST_MODE
 			if( m_bShowDebugInfo && m_pMainChar)
 			{
@@ -12662,7 +12876,43 @@ void CTClientGame::OnKeyDown( UINT nChar, int nRepCnt, UINT nFlags)
 		return;
 	}
 	TEdit *pTEDIT = GetCurEdit();
+	if (!pTEDIT && nChar == VK_TAB && CTachyonInput::IsCtrlDown())
+	{
+		if (!(nFlags & KF_REPEAT))
+		{
+			auto& camera = m_actionCamera;
+			if (CTachyonInput::IsShiftDown())
+			{
+				camera.assist = !camera.assist;
+				theApp.WriteProfileInt("ActionCamera", "Assist", camera.assist);
+				ShowInfoChat(camera.assist ? "Aim assist: on" : "Aim assist: off", TUISND_TYPE_ERROR);
+			}
+			else
+			{
+				camera.enabled = !camera.enabled;
+				theApp.WriteProfileInt("ActionCamera", "Enabled", camera.enabled);
+				ReleaseActionCamera();
+				LoopSkillOFF();
+				ReleaseMoveType();
+				m_bGroundATK = FALSE;
+				ShowInfoChat(camera.enabled ? "Action camera: on" : "Action camera: off", TUISND_TYPE_ERROR);
+			}
+		}
+		return;
+	}
 
+	if (m_actionCamera.active && m_bGroundATK)
+	{
+		if (nChar == VK_ESCAPE)
+		{
+			m_bGroundATK = FALSE;
+			m_actionCamera.groundKey = 0;
+			return;
+		}
+		if (nFlags & KF_REPEAT)
+			return;
+	}
+	m_actionCamera.groundKey = 0;
 	m_bGroundATK = FALSE;
 	OnGM_CLOSE_POPUP();
 
@@ -12674,6 +12924,8 @@ void CTClientGame::OnKeyDown( UINT nChar, int nRepCnt, UINT nFlags)
 		}
 
 		OnActivateKEY(CTachyonInput::ScanToVKey(nFlags));
+		if (m_actionCamera.active && m_bGroundATK)
+			m_actionCamera.groundKey = WORD(nChar);
 	}
 #ifdef NEW_IF
 	if( pTEDIT && pTEDIT == m_pChatFrame->GetChatEditMenu() )
@@ -12708,6 +12960,9 @@ void CTClientGame::OnKeyUp( UINT nChar, int nRepCnt, UINT nFlags)
 		return;
 	}
 
+	if (m_actionCamera.active && m_bGroundATK && m_actionCamera.groundKey && m_actionCamera.groundKey == nChar)
+		ConfirmCameraGround();
+
 	if( nChar == VK_SNAPSHOT )
 		TCapture();
 
@@ -12730,6 +12985,11 @@ BOOL CTClientGame::DoMouseWheel( UINT nFlags, short zDelta, CPoint pt)
 	if(!m_bUseMouseWheel)
 		return FALSE;
 
+	if (m_actionCamera.active)
+	{
+		m_nCamZOOM -= zDelta;
+		return TRUE;
+	}
 	BYTE bRESULT = CFrameGroup::DoMouseWheel( nFlags, zDelta, pt);
 	if(!bRESULT)
 		m_nCamZOOM -= zDelta;
@@ -12739,6 +12999,8 @@ BOOL CTClientGame::DoMouseWheel( UINT nFlags, short zDelta, CPoint pt)
 
 void CTClientGame::OnMouseMove( UINT nFlags, CPoint pt)
 {
+	if (m_actionCamera.active)
+		return;
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
 
 	if(!m_bUseMouseMove)
@@ -12797,6 +13059,11 @@ void CTClientGame::OnMouseMove( UINT nFlags, CPoint pt)
 
 void CTClientGame::OnMButtonDown( UINT nFlags, CPoint pt)
 {
+	if (m_actionCamera.enabled)
+	{
+		ReleaseActionCamera();
+		return;
+	}
 	if(!m_bUseMButtonDown)
 		return;
 
@@ -12812,8 +13079,49 @@ void CTClientGame::OnMButtonDown( UINT nFlags, CPoint pt)
 	CFrameGroup::OnMButtonDown( nFlags, pt);
 }
 
+void CTClientGame::ConfirmCameraGround()
+{
+	m_actionCamera.groundKey = 0;
+	m_bGroundATK = FALSE;
+	m_bDrawGROUND = FALSE;
+	const auto center = CameraCenter();
+	ResetGroundPOS(center.x, center.y);
+	if (m_bDrawGROUND)
+		UseTSkill(m_wSkillID, FALSE, FALSE);
+}
+
+void CTClientGame::CameraAttack()
+{
+	auto* obj = ResolveCameraTarget(m_actionCamera.aim);
+	if (!obj || obj->IsDead() || obj->m_bType == OT_NPC || obj->m_bType == OT_SWITCH ||
+		m_pMainChar->IsAlliance(obj))
+		return;
+
+	// Same class and range choices as DoDEFACTION, without changing the UI selection.
+	const bool melee = GetDifferencial(m_pMainChar->m_vWorld, obj->m_vWorld) < 5.f;
+	WORD id = 34;
+	switch (m_pMainChar->m_bClassID)
+	{
+	case 0: id = melee ? 38 : 32; break;
+	case 1: id = melee ? 31 : 32; break;
+	case 2: id = melee ? 31 : 33; break;
+	}
+	m_actionCamera.repeating = id;
+	UseTSkill(id, FALSE, TRUE);
+}
+
 void CTClientGame::OnLButtonDown( UINT nFlags, CPoint pt)
 {
+	m_actionCamera.leftConsumed = m_actionCamera.active;
+	if (m_actionCamera.active)
+	{
+		if (!m_bUseLButtonDown) return;
+		if (m_bGroundATK)
+			ConfirmCameraGround();
+		else
+			CameraAttack();
+		return;
+	}
 #ifdef NEW_IF
 	if(m_pTRSCS->IsVisible())
 	{
@@ -12949,6 +13257,8 @@ void CTClientGame::OnLButtonDown( UINT nFlags, CPoint pt)
 
 void CTClientGame::OnLButtonDblClk( UINT nFlags, CPoint pt)
 {
+	if (m_actionCamera.active)
+		return OnLButtonDown(nFlags, pt);
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
 
 	if(!m_bUseLButtonDblClick)
@@ -13461,6 +13771,15 @@ void CTClientGame::OnLButtonDblClk( UINT nFlags, CPoint pt)
 
 void CTClientGame::OnRButtonDown( UINT nFlags, CPoint pt)
 {
+	m_actionCamera.rightConsumed = m_actionCamera.active;
+	if (m_actionCamera.active)
+	{
+		if (m_bGroundATK)
+			m_bGroundATK = FALSE;
+		else if (m_bUseRButtonDown)
+			DoHotKey(THOTKEYBASE_DEF, 1);
+		return;
+	}
 	if(!m_bUseRButtonDown)
 		return;
 
@@ -13479,6 +13798,14 @@ void CTClientGame::OnRButtonDown( UINT nFlags, CPoint pt)
 
 void CTClientGame::OnLButtonUp( UINT nFlags, CPoint pt)
 {
+	if (m_actionCamera.leftConsumed || m_actionCamera.active)
+	{
+		m_actionCamera.leftConsumed = false;
+		if (auto* skill = m_pMainChar->FindTSkill(m_actionCamera.repeating))
+			skill->m_bLoopON = FALSE;
+		m_actionCamera.repeating = 0;
+		return;
+	}
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
 
 	if(!m_bUseLButtonDown)
@@ -13549,6 +13876,11 @@ void CTClientGame::OnLButtonUp( UINT nFlags, CPoint pt)
 
 void CTClientGame::OnRButtonUp( UINT nFlags, CPoint pt)
 {
+	if (m_actionCamera.rightConsumed || m_actionCamera.active)
+	{
+		m_actionCamera.rightConsumed = false;
+		return;
+	}
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
 	OnGM_CLOSE_POPUP();
 
@@ -13648,7 +13980,7 @@ void CTClientGame::OnClick( UINT nFlags, CPoint pt)
 	else if( !m_pMainChar->IsDead() && !m_pMainChar->IsBlock() && !m_pMainChar->IsDown() && !m_pMainChar->m_bPrivateShop )
 		if( wSquadID && m_pMainChar->m_dwChiefID == m_pMainChar->m_dwID && (nFlags & MK_SHIFT) )
 			ExecTCMDFromPoint( pt.x, pt.y, (nFlags & MK_CONTROL) ? TRUE : FALSE);
-		else if(!(nFlags & MK_CONTROL) && CTClientGame::m_vTOPTION.m_bMouseClickMove && !m_bMainCharMoveLock )
+		else if(!(nFlags & MK_CONTROL) && CTClientGame::m_vTOPTION.m_bMouseClickMove && !m_actionCamera.enabled && !m_bMainCharMoveLock )
 		{
 			m_bAutoRun = FALSE;
 
@@ -21246,6 +21578,15 @@ void CTClientGame::UseTPet( WORD wPetID )
 
 void CTClientGame::LoopTSKill( CTClientSkill *pTSKILL)
 {
+	if (m_actionCamera.active && pTSKILL->m_bLoopON &&
+		pTSKILL->m_pTSKILL->m_bTargetType == TSKILLTARGET_ENEMY &&
+		pTSKILL->m_pTSKILL->m_bRangeType == TSKILLRANGE_NONE)
+	{
+		auto* obj = ResolveCameraTarget(m_actionCamera.aim);
+		if (!obj || obj->IsDead() || m_pMainChar->IsAlliance(obj))
+			return;
+	}
+
 	if( pTSKILL->m_bLoopON &&
 		!m_bGroundATK &&
 		!m_bCHARGE &&
@@ -21497,11 +21838,37 @@ BOOL CTClientGame::UseTRecallSkill( CTClientRecall *pTRECALL, DWORD dwTick)
 	return FALSE;
 }
 
-void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
+void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround, const CameraTarget* queued)
 {
 	try
 	{
 	LPTSKILL pSKILL = CTChart::FindTSKILLTEMP(wID);
+	// A pending cast owns its target. Never read a fresh hover on activation.
+	const bool aiming = !bActivate && (queued || m_actionCamera.active);
+	const auto target = queued ? *queued : m_actionCamera.aim;
+	auto* selected = aiming ? ResolveCameraTarget(target) : (bActivate && m_actionCamera.enabled ? m_pACT : m_pTARGET);
+	if (queued && !selected)
+		return;
+	if (aiming && !queued && pSKILL && m_pTPARTY &&
+		(pSKILL->m_bTargetType == TSKILLTARGET_PARTY || pSKILL->m_bTargetType == TSKILLTARGET_PARTYEXCEPTME ||
+		 pSKILL->m_bTargetType == TSKILLTARGET_ALLIANCE))
+	{
+		if (auto* party = FindPC(m_pTPARTY->m_dwCharID))
+			selected = party;
+	}
+	if (aiming && pSKILL && pSKILL->m_bRangeType == TSKILLRANGE_NONE)
+	{
+		auto* resolved = GetSkillTarget(selected, pSKILL);
+		if (queued && resolved != selected)
+			return;
+		selected = resolved;
+	}
+	if (aiming && !selected && pSKILL && pSKILL->m_bTargetType == TSKILLTARGET_ENEMY &&
+		pSKILL->m_bRangeType == TSKILLRANGE_NONE)
+	{
+		SkillMSG(m_pMainChar, SKILL_NOTARGET);
+		return;
+	}
 	if (m_pMacroProtection)
 		m_pMacroProtection->NotifySkillUse(pSKILL);
 
@@ -21509,7 +21876,7 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 		ShowInfoChat("You have to be in guild in order to use this skill.", TUISND_TYPE_ERROR);
 		return;
 	}
-	else if (pSKILL && pSKILL->m_wSkillID >= 3000 && pSKILL->m_bTargetType == TSKILLTARGET_ENEMY && m_pTARGET && m_pTARGET->m_bType == OT_MON)
+	else if (pSKILL && pSKILL->m_wSkillID >= 3000 && pSKILL->m_bTargetType == TSKILLTARGET_ENEMY && selected && selected->m_bType == OT_MON)
 	{
 		ShowInfoChat("Guild skills cannot be used on monsters.", TUISND_TYPE_ERROR);
 		return;
@@ -21584,7 +21951,12 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 		}
 	}
 
-	if (m_pMainChar->m_bSubActionLock && 
+	CameraTarget pending;
+	if (aiming && selected && pSKILL && pSKILL->m_bRangeType == TSKILLRANGE_NONE &&
+		pSKILL->m_bTargetType != TSKILLTARGET_SELF && wID != TEVOCATE_MONSTER_SKILL)
+		pending = {selected->m_dwID, selected->m_bType, true};
+
+	if (m_pMainChar->m_bSubActionLock &&
 		(m_pMainChar->m_vTSUBACT.m_pANI && 
 		m_pMainChar->m_vTSUBACT.m_pANI->m_pANI && 
 		m_pMainChar->m_vTSUBACT.m_pANI->m_pANI->m_FromSkill && 
@@ -21596,6 +21968,7 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 			pSKILLUSE->m_wID = wID;
 			pSKILLUSE->m_bActivate = bActivate;
 			pSKILLUSE->m_bCheckGround = bCheckGround;
+			pSKILLUSE->cameraTarget = pending;
 
 
 			if (m_qSkillQueue.size() < MAX_SKILL_QUEUE_SKILLS)
@@ -21614,6 +21987,7 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 	if(m_pMainChar->m_bActionLock)
 	{
 
+		m_actionCamera.next = pending;
 		m_wNextSkillID = pTSKILL->m_pTSKILL->m_wSkillID;
 		return;
 	}
@@ -21640,7 +22014,7 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 		if(m_bCHARGE)
 			return;
 
-		if( CTClientGame::m_vTOPTION.m_bAutoTargeting &&
+		if( !aiming && CTClientGame::m_vTOPTION.m_bAutoTargeting &&
 			(!m_pTARGET || m_pTARGET->m_bAction == TA_DEAD) &&
 			(!m_pACT) &&
 			pTSKILL->m_pTSKILL->m_bRangeType == TSKILLRANGE_NONE &&
@@ -21650,7 +22024,13 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 			m_pACT = m_pTARGET;
 		}
 
-		ResetActOBJ(pTSKILL->m_pTSKILL);
+		if (aiming)
+		{
+			CancelCharge(TRUE);
+			m_pACT = GetSkillTarget(selected, pTSKILL->m_pTSKILL);
+		}
+		else
+			ResetActOBJ(pTSKILL->m_pTSKILL);
 	}
 	else if(!m_pACT)
 	{
@@ -21859,13 +22239,13 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround)
 			if( CTClientSkill::IsAttackSKILL(pTSKILL->m_pTSKILL) && m_pMainChar->m_bMode != MT_BATTLE )
 				m_pSESSION->SendCS_CHGMODE_REQ(MT_BATTLE);
 
-			if(pTSKILL->m_pTSKILL->m_bLoop)
+			if(!m_actionCamera.enabled && pTSKILL->m_pTSKILL->m_bLoop)
 			{
 				LoopSkillOFF();
 				pTSKILL->m_bLoopON = TRUE;
 			}
 
-			if(CanLookAt())
+			if(!m_actionCamera.enabled && CanLookAt())
 			{
 				ReleaseMoveType();
 				m_bMoveType = bRANGE || bPOINT ? TMAINMOVE_GROUND : TMAINMOVE_TARGET;
@@ -28696,7 +29076,7 @@ void CTClientGame::PerformActSkill(WORD wSkillID)
 	if(m_pMainChar->m_bActionLock || m_pMainChar->m_bSubActionLock)
 		return;
 
-	if( CTClientGame::m_vTOPTION.m_bAutoTargeting &&
+	if( !m_actionCamera.active && CTClientGame::m_vTOPTION.m_bAutoTargeting &&
 		(!m_pTARGET || m_pTARGET->m_bAction == TA_DEAD) &&
 		(!m_pACT) &&
 		pTSKILL->m_bRangeType == TSKILLRANGE_NONE &&
@@ -28706,7 +29086,10 @@ void CTClientGame::PerformActSkill(WORD wSkillID)
 		m_pACT = m_pTARGET;
 	}
 
-	ResetActOBJ(pTSKILL);
+	if (!m_actionCamera.active)
+		ResetActOBJ(pTSKILL);
+	else if (!m_bCHARGE)
+		m_pACT = GetSkillTarget(ResolveCameraTarget(m_actionCamera.aim), pTSKILL);
 
 	if(!m_pACT)
 		m_pACT = GetSkillTarget( NULL, pTSKILL);
@@ -28844,7 +29227,7 @@ void CTClientGame::PerformActSkill(WORD wSkillID)
 			if(pTSKILL->m_bLoop)
 				LoopSkillOFF();
 
-			if(CanLookAt())
+			if(!m_actionCamera.enabled && CanLookAt())
 			{
 				ReleaseMoveType();
 				m_bMoveType = TMAINMOVE_TARGET;

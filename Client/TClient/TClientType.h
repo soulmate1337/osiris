@@ -2899,8 +2899,17 @@ struct tagBRMATE
 	}
 };
 
+// Keep queued input independent from object lifetime and subsequent camera motion.
+struct CameraTarget
+{
+	DWORD id = 0;
+	BYTE type = 0;
+	bool valid = false;
+};
+
 struct tagSKILLUSE
 {
+	CameraTarget cameraTarget;
 	WORD m_wID;
 	BYTE m_bActivate;
 	BYTE m_bCheckGround;

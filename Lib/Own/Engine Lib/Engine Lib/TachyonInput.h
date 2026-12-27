@@ -18,6 +18,8 @@ public:
 	// Where the pointer cannot be warped (Wayland), SetCursorPos locks it in relative mode
 	// until the buttons are released, and the engine moves this cursor instead.
 	static BOOL m_bWarpLock;
+	static bool SetCameraMouse(bool active);
+	static CPoint CameraMotion();
 	static CPoint m_vWarpPos;
 
 public:

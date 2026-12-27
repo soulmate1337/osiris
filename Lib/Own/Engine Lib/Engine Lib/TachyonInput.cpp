@@ -296,6 +296,28 @@ CPoint CTachyonInput::GetCursorPos()
 	return CPoint( int(fX) - nX, int(fY) - nY);
 }
 
+// Independent of the temporary button-driven warp lock used by UI drags.
+bool CTachyonInput::SetCameraMouse(bool active)
+{
+	if (!m_pWINDOW || m_bWarpLock)
+		return false;
+	active = active && SDL_GetKeyboardFocus() == m_pWINDOW;
+	if (SDL_GetWindowRelativeMouseMode(m_pWINDOW) != active)
+	{
+		if (!SDL_SetWindowRelativeMouseMode(m_pWINDOW, active))
+			return false;
+		SDL_GetRelativeMouseState(nullptr, nullptr);
+	}
+	return active;
+}
+
+CPoint CTachyonInput::CameraMotion()
+{
+	float dx, dy;
+	SDL_GetRelativeMouseState(&dx, &dy);
+	return CPoint(int(dx), int(dy));
+}
+
 void CTachyonInput::SetCursorPos( CPoint point)
 {
 	if(!m_pWINDOW)
