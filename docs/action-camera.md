@@ -9,6 +9,7 @@ braucht weiterhin ein gültiges Ziel.
 | Strg + Tab | Zwischen klassischer Steuerung und Action-Kamera wechseln |
 | Strg + Umschalt + Tab | Zwischen präzisem Zielen und 0,65° zusätzlicher Toleranz wechseln |
 | Mittlere Maustaste halten | Mauszeiger freigeben |
+| Escape | Systemmenü mit freiem Mauszeiger öffnen. Nach dem Schließen des letzten Fensters übernimmt die Action-Kamera wieder |
 | Maus bewegen, Mausrad | Kamera drehen, zoomen |
 | W, A, S, D | In Blickrichtung laufen, seitlich bewegen und rückwärts laufen |
 | Pfeiltasten | Fadenkreuz um 1 Pixel verschieben, mit Umschalt um 10 Pixel |
@@ -51,6 +52,9 @@ Situationen erfordern einen Spieltest.
   unterschiedlichen Entfernungen testen. Wiederholungen beim Loslassen prüfen.
 - Inventar und Charakterfenster öffnen, einzeln schließen, chatten und per
   Alt + Tab wechseln. Prüfen, ob Cursor und Kamera jeweils korrekt zurückkehren.
+- Im klassischen Modus ein Ziel auswählen, zur Action-Kamera wechseln und
+  Escape drücken. Das Menü muss sofort mit freiem Cursor erscheinen. Einstellungen
+  öffnen und alle Fenster schließen. Die Kamera muss ohne Strg + Tab wieder reagieren.
 - Zwei Gegner hintereinander und nebeneinander anvisieren. Namensschilder,
   Deckung, unsichtbare Gegner und tote Monster gesondert prüfen.
 - Auf A zaubern, Folgeskill auf B vormerken und zu C schwenken. B vor

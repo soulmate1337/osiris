@@ -1423,6 +1423,13 @@ void CTClientGame::UpdateActionCamera()
 		m_vTSCENE_PLAYER.IsRunning() || m_pTPOPUP->IsVisible() || GetCurEdit() || m_vDRAG.m_pIMAGE ||
 		CTachyonInput::IsKeyDown(VK_MBUTTON);
 
+#ifdef NEW_IF
+	// The Escape menu is a child of the permanent gauge HUD, not a top-level frame.
+	auto* gauge = static_cast<CTGaugePannel*>(m_vTFRAME[TFRAME_GAUGE]);
+	if (gauge && gauge->m_pPopupMenu && gauge->m_pPopupMenu->IsVisible())
+		blocked = true;
+#endif
+
 	// Ignore persistent HUD layers, including ones above an open dialog.
 	for (int i = 0; !blocked && i < TFRAME_COUNT; ++i)
 	{
@@ -11717,18 +11724,22 @@ void CTClientGame::OnActivateKEY( WORD wSCAN)
 			m_pChatFrame->ResetChatMsg(FALSE);
 		else if( CloseTopFrame() == (BYTE)T_INVALID )
 		{
-			if( m_pTARGET || m_pTPARTY )
+			// A retained classic selection must not consume Escape in action mode.
+			if (!m_actionCamera.enabled && (m_pTARGET || m_pTPARTY))
 			{
 				ResetPartyOBJ(NULL);
 				ResetTargetOBJ(NULL);
 				ResetTargetINFO(FALSE);
 			}
 			else
+			{
+				ReleaseActionCamera();
 #ifdef NEW_IF
 				OnGM_OPEN_MENU_SYSTEM();
 #else
 				OnGM_MAIN_MENU();
 #endif
+			}
 		}
 		break;
 
