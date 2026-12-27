@@ -1366,13 +1366,27 @@ LPTEXTURESET CTClientGame::ImagesToTextures(DWORD dwID, BOOL bResetDevice, CD3DD
 	return pTextureSet;
 }
 
-CPoint CTClientGame::CameraCenter() const
+CPoint CTClientGame::CrosshairPosition() const
 {
-	return CPoint(m_pDevice->m_option.m_dwScreenX / 2, m_pDevice->m_option.m_dwScreenY / 2);
+	const int x = int(m_pDevice->m_option.m_dwScreenX / 2);
+	const int y = int(m_pDevice->m_option.m_dwScreenY / 2);
+	return CPoint(x + CameraAim::limitOffset(m_actionCamera.offsetX, x),
+		y + CameraAim::limitOffset(m_actionCamera.offsetY, y));
+}
+
+void CTClientGame::SaveCrosshairPosition()
+{
+	auto& camera = m_actionCamera;
+	if (!camera.offsetDirty)
+		return;
+	theApp.WriteProfileInt("ActionCamera", "OffsetX", camera.offsetX);
+	theApp.WriteProfileInt("ActionCamera", "OffsetY", camera.offsetY);
+	camera.offsetDirty = false;
 }
 
 void CTClientGame::ReleaseActionCamera()
 {
+	SaveCrosshairPosition();
 	auto& camera = m_actionCamera;
 	if (!camera.active)
 		return;
@@ -1385,7 +1399,7 @@ void CTClientGame::ReleaseActionCamera()
 	camera.groundKey = 0;
 	if (m_pMainChar)
 		LoopSkillOFF();
-	camera.repeating = 0;
+	camera.leftSkill = camera.rightSkill = 0;
 	m_bGroundATK = FALSE;
 	m_vKEY.m_point = CTachyonInput::GetCursorPos();
 }
@@ -1397,6 +1411,8 @@ void CTClientGame::UpdateActionCamera()
 	{
 		camera.enabled = theApp.GetProfileInt("ActionCamera", "Enabled", 0) != 0;
 		camera.assist = theApp.GetProfileInt("ActionCamera", "Assist", 1) != 0;
+		camera.offsetX = int(theApp.GetProfileInt("ActionCamera", "OffsetX", 0));
+		camera.offsetY = int(theApp.GetProfileInt("ActionCamera", "OffsetY", 0));
 		camera.loaded = true;
 	}
 	if (!camera.enabled)
@@ -1434,7 +1450,7 @@ void CTClientGame::UpdateActionCamera()
 		return;
 	}
 	camera.active = true;
-	m_vKEY.m_point = CameraCenter();
+	m_vKEY.m_point = CrosshairPosition();
 	const CPoint motion = CTachyonInput::CameraMotion();
 	RotCameraX(motion.y);
 	RotCameraY(motion.x);
@@ -1456,7 +1472,7 @@ void CTClientGame::UpdateCameraAim()
 {
 	auto& camera = m_actionCamera;
 	camera.aim = {};
-	const CPoint center = CameraCenter();
+	const CPoint center = CrosshairPosition();
 	D3DXVECTOR3 eye = m_pCamera->GetCameraPosition(center.x, center.y);
 	D3DXVECTOR3 ray = m_pCamera->GetRayDirection(center.x, center.y);
 	D3DXVec3Normalize(&ray, &ray);
@@ -1513,7 +1529,9 @@ void CTClientGame::DrawCrosshair()
 	hud.SetPosition(D3DXVECTOR3(0,.5f,0), D3DXVECTOR3(0,0,0), D3DXVECTOR3(0,0,1), FALSE);
 	hud.Activate(TRUE);
 	D3DXMATRIX world;
-	D3DXMatrixIdentity(&world);
+	const auto point = CrosshairPosition();
+	D3DXMatrixTranslation(&world, point.x - .5f * m_pDevice->m_option.m_dwScreenX,
+		0.f, .5f * m_pDevice->m_option.m_dwScreenY - point.y);
 	device->SetTransform(D3DTS_WORLD, &world);
 	device->SetTexture(0, NULL);
 	device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
@@ -12876,6 +12894,23 @@ void CTClientGame::OnKeyDown( UINT nChar, int nRepCnt, UINT nFlags)
 		return;
 	}
 	TEdit *pTEDIT = GetCurEdit();
+	if (!pTEDIT && m_actionCamera.active && nChar >= VK_LEFT && nChar <= VK_DOWN)
+	{
+		auto& camera = m_actionCamera;
+		const int step = CTachyonInput::IsShiftDown() ? 10 : 1;
+		const int dx = (nChar == VK_RIGHT) - (nChar == VK_LEFT);
+		const int dy = (nChar == VK_DOWN) - (nChar == VK_UP);
+		const int halfW = int(m_pDevice->m_option.m_dwScreenX / 2);
+		const int halfH = int(m_pDevice->m_option.m_dwScreenY / 2);
+		const auto pos = CrosshairPosition();
+		camera.offsetX = CameraAim::limitOffset(pos.x - halfW + dx * step, halfW);
+		camera.offsetY = CameraAim::limitOffset(pos.y - halfH + dy * step, halfH);
+		if (CTachyonInput::IsCtrlDown())
+			camera.offsetX = camera.offsetY = 0;
+		m_vKEY.m_point = CrosshairPosition();
+		camera.offsetDirty = true;
+		return;
+	}
 	if (!pTEDIT && nChar == VK_TAB && CTachyonInput::IsCtrlDown())
 	{
 		if (!(nFlags & KF_REPEAT))
@@ -12949,6 +12984,8 @@ void CTClientGame::OnKeyDown( UINT nChar, int nRepCnt, UINT nFlags)
 
 void CTClientGame::OnKeyUp( UINT nChar, int nRepCnt, UINT nFlags)
 {
+	if (nChar >= VK_LEFT && nChar <= VK_DOWN && m_actionCamera.offsetDirty)
+		SaveCrosshairPosition();
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
 
 	CTKeySettingDlg* pKeyDlg = static_cast<CTKeySettingDlg*>(m_vTFRAME[TFRAME_KEYSETTING]);
@@ -13084,29 +13121,35 @@ void CTClientGame::ConfirmCameraGround()
 	m_actionCamera.groundKey = 0;
 	m_bGroundATK = FALSE;
 	m_bDrawGROUND = FALSE;
-	const auto center = CameraCenter();
+	const auto center = CrosshairPosition();
 	ResetGroundPOS(center.x, center.y);
 	if (m_bDrawGROUND)
 		UseTSkill(m_wSkillID, FALSE, FALSE);
 }
 
-void CTClientGame::CameraAttack()
+void CTClientGame::StopCameraAttack(WORD& skillID)
+{
+	if (skillID)
+	{
+		if (auto* skill = m_pMainChar->FindTSkill(skillID))
+			skill->m_bLoopON = FALSE;
+		skillID = 0;
+	}
+}
+
+void CTClientGame::CameraAttack(bool secondary)
 {
 	auto* obj = ResolveCameraTarget(m_actionCamera.aim);
 	if (!obj || obj->IsDead() || obj->m_bType == OT_NPC || obj->m_bType == OT_SWITCH ||
 		m_pMainChar->IsAlliance(obj))
 		return;
 
-	// Same class and range choices as DoDEFACTION, without changing the UI selection.
-	const bool melee = GetDifferencial(m_pMainChar->m_vWorld, obj->m_vWorld) < 5.f;
-	WORD id = 34;
-	switch (m_pMainChar->m_bClassID)
-	{
-	case 0: id = melee ? 38 : 32; break;
-	case 1: id = melee ? 31 : 32; break;
-	case 2: id = melee ? 31 : 33; break;
-	}
-	m_actionCamera.repeating = id;
+	// The two starter skills from TSkillTree, independent of distance and hotbar layout.
+	const WORD id = CameraAim::basicSkill(m_pMainChar->m_bClassID, secondary);
+	if (!id)
+		return;
+	WORD& held = secondary ? m_actionCamera.rightSkill : m_actionCamera.leftSkill;
+	held = id;
 	UseTSkill(id, FALSE, TRUE);
 }
 
@@ -13119,7 +13162,7 @@ void CTClientGame::OnLButtonDown( UINT nFlags, CPoint pt)
 		if (m_bGroundATK)
 			ConfirmCameraGround();
 		else
-			CameraAttack();
+			CameraAttack(false);
 		return;
 	}
 #ifdef NEW_IF
@@ -13769,6 +13812,14 @@ void CTClientGame::OnLButtonDblClk( UINT nFlags, CPoint pt)
 	}
 }
 
+void CTClientGame::OnRButtonDblClk(UINT nFlags, CPoint pt)
+{
+	if (m_actionCamera.active)
+		OnRButtonDown(nFlags, pt);
+	else
+		CFrameGroup::OnRButtonDblClk(nFlags, pt);
+}
+
 void CTClientGame::OnRButtonDown( UINT nFlags, CPoint pt)
 {
 	m_actionCamera.rightConsumed = m_actionCamera.active;
@@ -13777,7 +13828,7 @@ void CTClientGame::OnRButtonDown( UINT nFlags, CPoint pt)
 		if (m_bGroundATK)
 			m_bGroundATK = FALSE;
 		else if (m_bUseRButtonDown)
-			DoHotKey(THOTKEYBASE_DEF, 1);
+			CameraAttack(true);
 		return;
 	}
 	if(!m_bUseRButtonDown)
@@ -13801,9 +13852,7 @@ void CTClientGame::OnLButtonUp( UINT nFlags, CPoint pt)
 	if (m_actionCamera.leftConsumed || m_actionCamera.active)
 	{
 		m_actionCamera.leftConsumed = false;
-		if (auto* skill = m_pMainChar->FindTSkill(m_actionCamera.repeating))
-			skill->m_bLoopON = FALSE;
-		m_actionCamera.repeating = 0;
+		StopCameraAttack(m_actionCamera.leftSkill);
 		return;
 	}
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
@@ -13879,6 +13928,7 @@ void CTClientGame::OnRButtonUp( UINT nFlags, CPoint pt)
 	if (m_actionCamera.rightConsumed || m_actionCamera.active)
 	{
 		m_actionCamera.rightConsumed = false;
+		StopCameraAttack(m_actionCamera.rightSkill);
 		return;
 	}
 	m_dwLeftNoneInputLimitationTime = TLIMITATION_TIME;
@@ -22127,7 +22177,13 @@ void CTClientGame::UseTSkill( WORD wID, BYTE bActivate, BYTE bCheckGround, const
 			if(pTSKILL->m_pTSKILL->m_bLoop)
 			{
 				LoopSkillOFF();
-				pTSKILL->m_bLoopON = TRUE;
+				// A queued click may start after its button was released. Execute
+				// that attack once, without rearming automatic attacks on release.
+				const auto cls = m_pMainChar->m_bClassID;
+				const bool queuedBasic = queued && (wID == CameraAim::basicSkill(cls, false) ||
+					wID == CameraAim::basicSkill(cls, true));
+				pTSKILL->m_bLoopON = !queuedBasic || m_actionCamera.leftSkill == wID ||
+					m_actionCamera.rightSkill == wID;
 			}
 
 			if( m_pACT && m_pACT != m_pMainChar )

@@ -4,6 +4,20 @@
 int main()
 {
 	using namespace CameraAim;
+	assert(limitOffset(0, 960) == 0);
+	assert(limitOffset(-115, 540) == -115);
+	assert(limitOffset(960, 960) == 948);
+	assert(limitOffset(-540, 540) == -528);
+	assert(limitOffset(500, 10) == 0);
+
+	for (unsigned id = 0; id < 6; ++id)
+	{
+		assert(basicSkill(id, false) == (id == 0 ? 38 : 31));
+		assert(basicSkill(id, true) == (id < 2 ? 32 : id == 2 ? 33 : 34));
+	}
+	assert(basicSkill(6, false) == 0);
+	assert(basicSkill(255, true) == 0);
+
 	const Hit precision{0.f, 100.f};
 	const Hit assist{.00872687f, 100.f};
 	const auto straight = [](float x, float y, float z) {

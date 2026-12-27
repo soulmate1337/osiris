@@ -22,20 +22,26 @@ private:
 		bool assist = true;
 		bool loaded = false;
 		WORD groundKey = 0;
-		WORD repeating = 0;
+		bool offsetDirty = false;
+		int offsetX = 0;
+		int offsetY = 0;
+		WORD leftSkill = 0;
+		WORD rightSkill = 0;
 		bool leftConsumed = false;
 		bool rightConsumed = false;
 		CameraTarget aim;
 		CameraTarget next;
 	} m_actionCamera;
 
+	void SaveCrosshairPosition();
 	void UpdateActionCamera();
 	void ReleaseActionCamera();
 	void UpdateCameraAim();
 	void DrawCrosshair();
-	void CameraAttack();
+	void CameraAttack(bool secondary);
+	void StopCameraAttack(WORD& skillID);
 	CTClientObjBase* ResolveCameraTarget(CameraTarget target);
-	CPoint CameraCenter() const;
+	CPoint CrosshairPosition() const;
 	void ConfirmCameraGround();
 
 public:
@@ -3063,6 +3069,7 @@ public:
 	virtual void OnLButtonDblClk(UINT nFlags, CPoint pt);
 	virtual void OnLButtonDown(UINT nFlags, CPoint pt);
 	virtual void OnRButtonDown(UINT nFlags, CPoint pt);
+	void OnRButtonDblClk(UINT nFlags, CPoint pt) override;
 	virtual void OnLButtonUp(UINT nFlags, CPoint pt);
 	virtual void OnRButtonUp(UINT nFlags, CPoint pt);
 	virtual void OnRClick(UINT nFlags, CPoint pt);

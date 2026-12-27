@@ -3,6 +3,27 @@
 
 namespace CameraAim
 {
+	// Keep the full crosshair (including its outline) inside the viewport.
+	inline int limitOffset(int value, int halfSize)
+	{
+		const int limit = halfSize > 12 ? halfSize - 12 : 0;
+		return value < -limit ? -limit : value > limit ? limit : value;
+	}
+
+	inline unsigned short basicSkill(unsigned classID, bool secondary)
+	{
+		// Rows follow TCLASS_TYPE. Columns are primary and secondary.
+		static constexpr unsigned short skills[][2] = {
+			{38, 32}, // Warrior: Bold Hit, Shoot
+			{31, 32}, // Ranger: Attack, Shoot
+			{31, 33}, // Archer: Attack, Mobile Shot
+			{31, 34}, // Wizard: Attack, Magic Attack
+			{31, 34}, // Priest
+			{31, 34}  // Sorcerer
+		};
+		return classID < sizeof(skills) / sizeof(skills[0]) ? skills[classID][secondary] : 0;
+	}
+
 	struct Hit
 	{
 		float gap;   // angular miss (tangent), zero for a direct hit

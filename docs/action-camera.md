@@ -11,13 +11,21 @@ braucht weiterhin ein gültiges Ziel.
 | Mittlere Maustaste halten | Mauszeiger freigeben |
 | Maus bewegen, Mausrad | Kamera drehen, zoomen |
 | W, A, S, D | In Blickrichtung laufen, seitlich bewegen und rückwärts laufen |
-| Linksklick | Klassenabhängigen Standardangriff starten |
-| Rechtsklick | Zweiten Platz der Hauptleiste auslösen oder Bodenfläche abbrechen |
+| Pfeiltasten | Fadenkreuz um 1 Pixel verschieben, mit Umschalt um 10 Pixel |
+| Strg + beliebige Pfeiltaste | Fadenkreuz zentrieren |
+| Linksklick | Attack, beim Krieger Bold Hit. Eine offene Bodenfläche wird bestätigt |
+| Rechtsklick | Zweiten Standardangriff starten oder eine offene Bodenfläche abbrechen |
 | F | Anvisierten NPC, Schalter oder tote Monster in der Nähe benutzen |
 | Taste für Bodenfläche halten und loslassen | Vorschau platzieren und bestätigen. Escape bricht ab |
 
-Der Client speichert den Modus und die Zielhilfe unter `[ActionCamera]` als
-`Enabled` und `Assist` in der bestehenden Konfiguration. Die Zielhilfe bewegt
+Rechts nutzen Magier, Priester und Beschwörer Magic Attack, Bogenschützen
+Mobile Shot und die übrigen Klassen Shoot. Beide Tasten sind unabhängig von
+der Skillleiste. Die bisherigen Waffen- und Reichweitenregeln gelten weiterhin.
+
+Der Client speichert unter `[ActionCamera]` den Modus, die Zielhilfe und die
+Verschiebung zur Bildschirmmitte in `Enabled`, `Assist`, `OffsetX` und `OffsetY`.
+Fadenkreuz, Zielstrahl und Bodenvorschau verwenden dieselbe Position.
+Die Zielhilfe bewegt
 die Kamera nicht. Ein direkt erfasster Körper hat Vorrang. Die Vorschau
 nutzt Objekt-ID und Typ getrennt von der klassischen Auswahl. Bei
 vorgemerkten Einzelzielskills wird das Ziel vor Ausführung erneut aufgelöst.
@@ -36,6 +44,10 @@ Der Test prüft die Geometrie und die Priorität der Treffer. Die folgenden
 Situationen erfordern einen Spieltest.
 
 - Kamera im Stand drehen, diagonal laufen, reiten und im engen Gang zoomen.
+- Fadenkreuz in alle Richtungen bewegen, den Client neu starten und am
+  versetzten Punkt ein Ziel und eine Bodenfläche anvisieren. Danach zentrieren.
+- Beide Maustasten je Klasse mit leerem zweiten Hotbar-Platz und in
+  unterschiedlichen Entfernungen testen. Wiederholungen beim Loslassen prüfen.
 - Inventar und Charakterfenster öffnen, einzeln schließen, chatten und per
   Alt + Tab wechseln. Prüfen, ob Cursor und Kamera jeweils korrekt zurückkehren.
 - Zwei Gegner hintereinander und nebeneinander anvisieren. Namensschilder,
