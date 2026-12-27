@@ -39,6 +39,7 @@
 #include <bx/timer.h>
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <map>
 #include <string>
@@ -2834,7 +2835,7 @@ namespace
 				return;
 
 			// The leaves of a crown are seen from both sides.
-			m_bBothSides = bCrown;
+			m_bBothSides = bLeaf || bCrown;
 
 			bgfx::setVertexBuffer( 0, vGEO.m_hVB);
 			bgfx::setIndexBuffer(vGEO.m_hIB);
@@ -3005,7 +3006,11 @@ namespace
 					pTEX->m_vAVERAGE[i] = FLOAT(vSUM[i] / (255.0 * nSolid));
 
 			UINT nAll = nWidth * nHeight;
-			if( nSolid * 4 < nAll * 3 && nSolid && nEdge > 7.5f * sqrtf(FLOAT(nAll)) && pTEX->m_vAVERAGE[2] < 0.6f * pTEX->m_vAVERAGE[1] )
+			// Dense green sprays can cover nearly the whole atlas. Require more cut edges
+			// for those so a few holes in an otherwise solid material do not turn it into leaves.
+			const FLOAT *c = pTEX->m_vAVERAGE;
+			BOOL bDense = nSolid * 100ULL < nAll * 96ULL && c[1] > c[0] && nEdge > 14.0f * sqrtf(FLOAT(nAll));
+			if( (nSolid * 4 < nAll * 3 || bDense) && nSolid && nEdge > 7.5f * sqrtf(FLOAT(nAll)) && pTEX->m_vAVERAGE[2] < 0.6f * pTEX->m_vAVERAGE[1] )
 				pTEX->m_nLook = 2;
 			else if( nSolid == nAll && IsFoliage( &vBGRA[0], nWidth, nHeight) )
 				pTEX->m_nLook = 3;
@@ -5308,7 +5313,18 @@ namespace
 
 					if(bgfx::isValid(hTexture))
 					{
-						bgfx::setTexture( uint8_t(i), m_hSAMPLER[i], hTexture, (m_nPerfTest & 2) ? GetSamplerFlags(i) & ~uint32_t(BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC) : GetSamplerFlags(i));
+						uint32_t dwSampler = GetSamplerFlags(i);
+						// Keep detail at grazing angles and blend mip transitions on world
+						// materials. Leave point-sampled data, overlays and light maps alone.
+						if( i == 0 && bRelief && ((CTTextureBGFX *) m_pTEXTURE[i])->m_nLevels > 1 &&
+							!(dwSampler & (BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT)) )
+						{
+							dwSampler &= ~BGFX_SAMPLER_MIP_POINT;
+							dwSampler |= BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC;
+						}
+						if( m_nPerfTest & 2 )
+							dwSampler &= ~uint32_t(BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC);
+						bgfx::setTexture( uint8_t(i), m_hSAMPLER[i], hTexture, dwSampler);
 						m_vSTAGEBOUND[i] = TRUE;
 					}
 				}

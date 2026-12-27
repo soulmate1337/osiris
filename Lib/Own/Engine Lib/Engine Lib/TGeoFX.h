@@ -184,9 +184,8 @@ struct TREFINEJOB
 	FLOAT m_fEdge = 0.025f;
 };
 
-// Leaves: every flat card of a crown is bent like a twig, and gets a second, smaller card that
-// crosses it, so the crown has depth from every side. The normals stay the model's, so the
-// light does not jump when the finer crown takes over (the shader rounds it).
+// Bend each connected leaf card around a branch running away from the crown centre.
+// Extra layers open on either side of the same curved spine.
 class CTLeaf
 {
 public:
@@ -195,8 +194,15 @@ public:
 		size_t nFaces = J.m_vINDEX.size() / 3;
 		size_t nVerts = J.m_vVERTEX.size();
 		std::vector<int> vSET(nVerts);
+		// Exporters sometimes split the two triangles along the diagonal. Bend
+		// them together even if their normals differ, keeping UV seams separate.
+		std::map<std::array<FLOAT, 5>, int> mapCorner;
 		for( size_t i=0; i<nVerts; i++)
-			vSET[i] = int(i);
+		{
+			const TGEOVERTEX& v = J.m_vVERTEX[i];
+			std::array<FLOAT, 5> key = { v.m_vPOS.x, v.m_vPOS.y, v.m_vPOS.z, v.m_vUV[0], v.m_vUV[1] };
+			vSET[i] = mapCorner.emplace( key, int(i)).first->second;
+		}
 		auto Find = [&]( int n) { while( vSET[n] != n ) n = vSET[n] = vSET[vSET[n]]; return n; };
 		for( size_t i=0; i<nFaces; i++)
 		{
@@ -247,7 +253,19 @@ public:
 				}
 		}
 
-		int nSets = fFull > 0.0f ? 2 : 1;
+		D3DXVECTOR3 vCenter( 0, 0, 0);
+		FLOAT fArea = 0.0f;
+		for( const auto& it : mapCARD)
+		{
+			vCenter += it.second.m_vMID * it.second.m_fArea;
+			fArea += it.second.m_fArea;
+		}
+		if( fArea > 0.0f )
+			vCenter /= fArea;
+
+		int nSets = fFull > 0.5f ? 3 : fFull > 0.0f ? 2 : 1;
+		while( nSets > 1 && nFaces * nSets > J.m_nMaxTriangles )
+			nSets--;
 		int nCut = 4;
 		while( nCut > 1 && nFaces * nSets * nCut * nCut > J.m_nMaxTriangles )
 			nCut--;
@@ -269,15 +287,28 @@ public:
 			UINT nSeed = UINT(it.first) * 7919U + 17U;
 			auto Rand = [&]() { nSeed = nSeed * 1664525U + 1013904223U; return FLOAT(nSeed >> 16) / 65535.0f; };
 			FLOAT fPhase = Rand() * 6.2832f;
-			FLOAT fTurn = (Rand() < 0.5f ? -1.0f : 1.0f) * (0.85f + 0.55f * Rand());
+			D3DXVECTOR3 vOut = c.m_vMID - vCenter;
+			vOut.y += c.m_fRadius * 0.35f;
+			if( D3DXVec3Dot( &n, &vOut) < 0.0f )
+				n = -n;
 
-			// The crossing card turns around the direction it grows in: up, as far as it can.
-			D3DXVECTOR3 vAXIS = D3DXVECTOR3( 0, 1, 0) - n * n.y;
-			if( D3DXVec3Length(&vAXIS) < 0.35f )
+			D3DXVECTOR3 vAXIS = vOut - n * D3DXVec3Dot( &n, &vOut);
+			if( D3DXVec3Length(&vAXIS) < 0.05f * c.m_fRadius )
 			{
-				vAXIS = D3DXVECTOR3( cosf(fPhase), 0.0f, sinf(fPhase));
-				vAXIS -= n * D3DXVec3Dot( &vAXIS, &n);
-				fTurn *= 0.5f;
+				// A centred horizontal card has no radial direction. Follow its longest edge.
+				FLOAT fBest = 0.0f;
+				for( size_t f : c.m_vFACE)
+					for( int k=0; k<3; k++)
+					{
+						D3DXVECTOR3 e = J.m_vVERTEX[J.m_vINDEX[f * 3 + k]].m_vPOS -
+							J.m_vVERTEX[J.m_vINDEX[f * 3 + (k + 1) % 3]].m_vPOS;
+						e -= n * D3DXVec3Dot( &n, &e);
+						if( D3DXVec3LengthSq(&e) > fBest )
+						{
+							fBest = D3DXVec3LengthSq(&e);
+							vAXIS = e;
+						}
+					}
 			}
 			D3DXVec3Normalize( &vAXIS, &vAXIS);
 			D3DXVECTOR3 vSIDE;
@@ -288,7 +319,8 @@ public:
 				if( s && !bFlat )
 					break;
 
-				FLOAT fScale = s ? 0.55f + 0.32f * fFull : 1.0f;
+				FLOAT fScale = s == 0 ? 1.0f : s == 1 ? 0.45f + 0.34f * fFull : 0.24f + 0.43f * fFull;
+				FLOAT fTurn = (s == 1 ? 1.0f : -1.0f) * (0.78f + 0.30f * Rand());
 				D3DXVECTOR3 vTURNED = n;
 				if(s)
 					vTURNED = n * cosf(fTurn) + vSIDE * sinf(fTurn);
@@ -321,13 +353,16 @@ public:
 								D3DXVECTOR3 r = o.m_vPOS - c.m_vMID;
 								FLOAT fUp = D3DXVec3Dot( &r, &vAXIS);
 								FLOAT fSide = D3DXVec3Dot( &r, &vSIDE);
-								FLOAT fOff = D3DXVec3Dot( &r, &n);
 								FLOAT p = fUp / c.m_fRadius;
 								FLOAT q = fSide / c.m_fRadius;
-								FLOAT fBend = c.m_fRadius * (0.20f * (0.35f - q * q) + 0.10f * sinf( p * 3.1f + fPhase) + 0.07f * sinf( q * 5.3f + p * 2.0f + fPhase * 1.7f));
-
-								o.m_vPOS = c.m_vMID + (vAXIS * fUp + vACROSS * fSide) * fScale + vTURNED * ((fOff + fBend) * fScale);
-								o.m_vPOS.y -= c.m_fRadius * 0.06f * q * q;
+								// Dome the middle, taper the sides and let the tips hang.
+								// Keep the spine independent of layer width and rotation.
+								FLOAT fArch = -p * p * (0.19f + 0.04f * sinf( 4.0f * p + fPhase));
+								FLOAT fCurl = q * q * (0.36f + 0.08f * sinf( 5.0f * p + fPhase));
+								o.m_vPOS += n * (c.m_fRadius * fArch);
+								o.m_vPOS += (vACROSS * fScale - vSIDE) * fSide;
+								o.m_vPOS -= vTURNED * (c.m_fRadius * fCurl * fScale);
+								o.m_vPOS.y -= c.m_fRadius * (0.12f * q * q + 0.09f * TMax( p, 0.0f) * p);
 							}
 							vOUT.push_back(o);
 						}
@@ -1098,7 +1133,12 @@ private:
 				if(J.m_bCrown)
 					fMost = D3DXVec3Length(&e) * J.m_fScale * 0.22f;
 				if( fOut > fMost )
-					m_vE[c][n] = vFLAT + vOUT * (fMost / fOut * fMost / fOut);
+				{
+					// Clamp rigid curves at the limit. Squaring the ratio flattens
+					// the longest edges again. Keep the extra clearance for clothing.
+					FLOAT fLimit = fMost / fOut;
+					m_vE[c][n] = vFLAT + vOUT * (J.m_vSKIN.empty() ? fLimit : fLimit * fLimit);
+				}
 			}
 			vEDGE += m_vE[c][0] + m_vE[c][1];
 		}
