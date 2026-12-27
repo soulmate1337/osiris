@@ -4,7 +4,7 @@ Goal: the cloaks of the characters move like cloth (swing, wind, inertia, no goi
 Only the cloak. The movement of the characters themselves stays as it is. The engine is not replaced.
 
 Status 2026-12-27: steps 1 and 2 are built (`TachyonCloak.cpp`), step 3 is not. Tested in the test program
-with the six character models, not yet in the running game.
+with the six character models, and with all mounts (standing; the buffalo also running). The user saw the first version in the game: stiff while riding. Fixed since, and the user is happy with it.
 
 ## How it works
 
@@ -20,7 +20,14 @@ with the six character models, not yet in the running game.
 - Starts anew after 250 ms without a picture or a jump of 3 m. Fades out from 35 to 40 m.
 - Only inside BeginWorldFX: with the new look off, with D3D9 and in the windows of the user interface the cloak
   keeps the animation. The wind is `LeafWind`, none in houses. The ground is the terrain only.
-- Not handled: the body of the mount, weapons on the back, one chain means no folds across the width.
+- **Mounts.** The rider is drawn as equipment of the mount; `m_pCARRIER` is the mount while that happens. `InitSaddle` looks
+  up the skin of the mount behind the rider once (a grid of the highest points, each tied to up to four bones),
+  `CalcSaddle` moves it with the mount every picture, `Drape` lays the animation on it, `Collide` keeps the cloth above.
+  The saddle has its own constants (`vRIDE` in `Apply`; `vWALK` on foot).
+- `RenderTOBJ` draws the own character a second time at the end of the picture. For a rider that was at the origin of the
+  world: it looked like a teleport and reset the cloak in every picture. A jump without time is ignored now, and
+  the second drawing is left out for riders.
+- Not handled: weapons on the back, one chain means no folds across the width.
 - The constants to tune are at the top of `TachyonCloak.cpp`. About 9 us per cloak and frame.
 
 ## What a cloak is in this game
@@ -93,6 +100,8 @@ game data), never in `Game`, and never two at once in the same copy.
   direction, `ACT` which action, `ANIM=1` moves them, `SETTLE` frames before the picture, `TCLIENT_RENDERER=d3d11`,
   `d3d12` or `vulkan`, `TCLIENT_GRAPHICS_INI=<v/ln.ini>`, `PROF=<frames>` ms per frame, `BONES=<n>` skeleton and
   cloak weights.
+- `v/rk.sh <name> <ini>`: the same on a mount, from behind and from the side, into `rk_<name>.jpg`. `RIDE=<n>` which of the 140
+  mounts (41 is the buffalo), `P` character, `RDBL=1` draws the rider twice like the game does. `RSHEET=1` takes a picture on every mount.
 - `v/ck.sh <name> <ini>`: characters stand, run, turn, run back and stop, with numbers (cloth in the legs, sudden jumps).
   `CNT` characters, `CPIC=16` a picture every 16 frames into `v/ck`, `DT` ms per frame, `CACT` action (hex),
   `CSPD` speed, `SWEEP=1` all actions with teleports, `BENCH=1` time. `strip.py` puts the pictures in a row. `v/cl0.ini`

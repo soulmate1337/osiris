@@ -9,25 +9,23 @@ namespace
 	const FLOAT END_DISTANCE = 40.0f;		// from the camera, faded out over the last meters
 	const FLOAT FADE = 5.0f;
 
-	const FLOAT PULL = 38.0f;				// to the animation, 1/s^2
-	const FLOAT DAMP = 4.5f;				// of the swing around the point above, 1/s
-	const FLOAT GRAVITY = 3.0f;				// the animation hangs already: only what swings up falls
-	const FLOAT AIR = 0.5f;				// how much the air holds it back, 1/s
 	const FLOAT AIR_FULL = 9.0f;			// m/s at which it holds back half as much
-	const FLOAT CARRY = 0.4f;
 	const FLOAT WIND = 7.0f;				// m/s for each 1 of LeafWind
-	const FLOAT FLUTTER = 0.35f;				// m/s^2 for each m/s the character moves
 	const FLOAT MAX_SPEED = 8.0f;			// of a point against the character
 
 	const FLOAT BEND_COS = 0.643f;			// 50 degrees away from the animation at most
 	const FLOAT BEND_SIN = 0.766f;
-	const FLOAT DROOP = 0.25f;				// how much steeper than the animation it may hang: no
-											// sinking into a horse or a bench
-	const FLOAT RISE = 0.4f;				// and how much higher it may fly
 	const FLOAT FLOOR_GAP = 0.03f;
 	const FLOAT CLOTH_GAP = 0.025f;
 	const FLOAT PUSH_SPEED = 2.0f;			// m/s, three times in a step: legs push, they do not kick
 	const FLOAT BOUNCE = 0.4f;				// how much of a push stays as speed
+
+	const FLOAT SADDLE_WIDTH = 0.3f;		// to each side of the rider
+	const FLOAT SADDLE_REACH = 0.15f;		// before the root of the cloak and behind its end
+	const FLOAT SADDLE_GAP = 0.03f;
+	const FLOAT SADDLE_TOP = 0.12f;			// what is not further below the root is a wing or a tail
+	const FLOAT DRAPE_FALL = 0.85f;			// how steep it hangs where nothing holds it
+	const FLOAT DRAPE_SIN = 0.35f;			// how steep the cloth climbs over the mount at most
 
 	// Where a piece is checked against the body.
 	const FLOAT vPLACE[] = { 0.4f, 0.7f, 1.0f };
@@ -363,6 +361,14 @@ void CTCloak::Collide( const D3DXVECTOR3 *pPOSE, FLOAT fStep)
 					m_vPOS[i] += m_vOUT[i] * min( fPush, fMost);
 			}
 
+		if(m_bSaddle)
+			for( int k=0; k<3; k++)
+			{
+				FLOAT fSink = GetSink(m_vPOS[i - 1] + (m_vPOS[i] - m_vPOS[i - 1]) * vPLACE[k]) / vPLACE[k];
+				if( fSink > 0.0f )
+					m_vPOS[i] += m_vUP * min( fSink, fMost);
+			}
+
 		if( m_vPOS[i].y < m_vFLOOR[i] )
 			m_vPOS[i].y = m_vFLOOR[i];
 
@@ -370,6 +376,288 @@ void CTCloak::Collide( const D3DXVECTOR3 *pPOSE, FLOAT fStep)
 		if(Normalize(vDIR))
 			m_vPOS[i] = m_vPOS[i - 1] + vDIR * Length(pPOSE[i] - pPOSE[i - 1]);
 	}
+}
+
+// Looks up the skin of the mount once: for each place behind the rider the triangle on top, as up
+// to four bones with their share of the point. Nothing of the mount's meshes is kept.
+void CTCloak::InitSaddle( CTachyonObject *pMOUNT, const D3DXMATRIX& vRIDER, const D3DXVECTOR3& vROOT)
+{
+	const int FINE = 4;		// places looked at in each direction for one that is kept
+	const int nROW = SADDLE_ROW * FINE;
+	const int nCOLUMN = SADDLE_COLUMN * FINE;
+
+	D3DXMATRIX vINV;
+	D3DXVECTOR3 vTOP;
+
+	m_bSaddle = FALSE;
+	memset( m_vSADDLE, 0, sizeof(m_vSADDLE));
+	if( !pMOUNT->m_OBJ.m_pOBJ || !pMOUNT->m_pBone || !D3DXMatrixInverse( &vINV, NULL, &vRIDER) )
+		return;
+	D3DXVec3TransformCoord( &vTOP, &vROOT, &vINV);
+
+	// The cloth as long as it can get, straight back. All of this is in the space of the rider.
+	FLOAT fLength = 0.0f;
+	for( int i=1; i<m_nPoint; i++)
+		fLength += Length(m_vPOSE[i] - m_vPOSE[i - 1]);
+	fLength /= m_fScale;
+	fLength += 2.0f * SADDLE_REACH;
+
+	FLOAT fROW = fLength / nROW;
+	FLOAT fCOLUMN = 2.0f * SADDLE_WIDTH / nCOLUMN;
+	FLOAT fZ = vTOP.z - SADDLE_REACH;
+	FLOAT fX = -SADDLE_WIDTH;
+	FLOAT vBEST[SADDLE_ROW][SADDLE_COLUMN];
+	int nBones = pMOUNT->m_OBJ.m_pOBJ->m_bPivotCount;
+
+	for( int i=0; i<SADDLE_ROW; i++)
+		for( int j=0; j<SADDLE_COLUMN; j++)
+			vBEST[i][j] = -FLT_MAX;
+
+	auto GetWeight = []( const WMESHVERTEX& v, int nSLOT) {
+		return nSLOT < WEIGHT_COUNT ? v.m_fWeight[nSLOT] : 1.0f - v.m_fWeight[0] - v.m_fWeight[1] - v.m_fWeight[2]; };
+
+	MAPOBJPART::iterator itDRAW;
+	for( itDRAW = pMOUNT->m_OBJ.m_mapDRAW.begin(); itDRAW != pMOUNT->m_OBJ.m_mapDRAW.end(); itDRAW++)
+		for( size_t nPART=0; (*itDRAW).second && nPART<(*itDRAW).second->size(); nPART++)
+		{
+			LPOBJPART pPART = (*(*itDRAW).second)[nPART];
+			CTachyonMesh *pMESH = pPART ? pPART->m_pMESH : NULL;
+
+			if( !pMESH || !pMESH->m_pBones || !pMESH->m_pMESH || !pMESH->m_pDATA || !pMESH->m_pDATA->m_pVB ||
+				pMESH->m_pDATA->m_dwFVF != T3DFVF_WMESHVERTEX || INT(pMESH->m_dwNodeCount) >= nBones ||
+				pPART->m_dwIndex >= pMESH->m_dwMeshCount || pMESH->m_pMESH[pPART->m_dwIndex].empty() )
+				continue;
+
+			const WMESHVERTEX *pVERTEX = (const WMESHVERTEX *) pMESH->m_pDATA->m_pVB;
+			DWORD dwCount = pMESH->m_pDATA->m_dwCount;
+			std::vector<D3DXVECTOR3> vPOINT(dwCount);
+
+			for( DWORD i=0; i<dwCount; i++)
+			{
+				D3DXVECTOR3 vPOS( pVERTEX[i].m_fPosX, pVERTEX[i].m_fPosY, pVERTEX[i].m_fPosZ);
+				D3DXVECTOR3 vSUM( 0.0f, 0.0f, 0.0f);
+
+				for( int j=0; j<=WEIGHT_COUNT; j++)
+				{
+					DWORD dwBONE = (pVERTEX[i].m_dwMatIndex >> (8 * j)) & 0xFF;
+					if( dwBONE && dwBONE <= pMESH->m_dwNodeCount )
+					{
+						D3DXVECTOR3 v;
+						D3DXVec3TransformCoord( &v, &vPOS, &pMESH->m_pBones[dwBONE - 1]);
+						D3DXVec3TransformCoord( &v, &v, &pMOUNT->m_pBone[dwBONE]);
+						vSUM += v * GetWeight( pVERTEX[i], j);
+					}
+				}
+				D3DXVec3TransformCoord( &vPOINT[i], &vSUM, &vINV);
+			}
+
+			LPIBINFO pINFO = pMESH->m_pMESH[pPART->m_dwIndex][0];
+			for( size_t nIB=0; nIB<pINFO->m_vIB.size(); nIB++)
+			{
+				const WORD *pIB = pINFO->m_vIB[nIB]->m_pIB;
+
+				for( DWORD i=0; pIB && i+2<pINFO->m_vIB[nIB]->m_dwCount; i+=3)
+				{
+					if( pIB[i] >= dwCount || pIB[i + 1] >= dwCount || pIB[i + 2] >= dwCount )
+						continue;
+					const D3DXVECTOR3& a = vPOINT[pIB[i]];
+					const D3DXVECTOR3& b = vPOINT[pIB[i + 1]];
+					const D3DXVECTOR3& c = vPOINT[pIB[i + 2]];
+					FLOAT fDET = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+
+					if( fabsf(fDET) < 1e-9f )
+						continue;
+
+					int nROW0 = max( 0, INT(ceilf( (min( a.z, min( b.z, c.z)) - fZ) / fROW - 0.5f)));
+					int nROW1 = min( nROW - 1, INT(floorf( (max( a.z, max( b.z, c.z)) - fZ) / fROW - 0.5f)));
+					int nCOL0 = max( 0, INT(ceilf( (min( a.x, min( b.x, c.x)) - fX) / fCOLUMN - 0.5f)));
+					int nCOL1 = min( nCOLUMN - 1, INT(floorf( (max( a.x, max( b.x, c.x)) - fX) / fCOLUMN - 0.5f)));
+
+					for( int r=nROW0; r<=nROW1; r++)
+						for( int q=nCOL0; q<=nCOL1; q++)
+						{
+							FLOAT x = fX + (q + 0.5f) * fCOLUMN - a.x;
+							FLOAT z = fZ + (r + 0.5f) * fROW - a.z;
+							FLOAT u = (x * (c.z - a.z) - (c.x - a.x) * z) / fDET;
+							FLOAT v = ((b.x - a.x) * z - x * (b.z - a.z)) / fDET;
+
+							if( u < 0.0f || v < 0.0f || u + v > 1.0f )
+								continue;
+
+							FLOAT y = a.y + (b.y - a.y) * u + (c.y - a.y) * v;
+							if( y > vTOP.y - SADDLE_TOP || y <= vBEST[r / FINE][q / FINE] )
+								continue;
+							vBEST[r / FINE][q / FINE] = y;
+
+							// The bones of the three corners, the four strongest of them.
+							int vBONE[12];
+							D3DXVECTOR3 vPOS[12];
+							FLOAT fWEIGHT[12];
+							int nAll = 0;
+							FLOAT vCORNER[3] = { 1.0f - u - v, u, v };
+
+							for( int n=0; n<3; n++)
+							{
+								const WMESHVERTEX& vVERTEX = pVERTEX[pIB[i + n]];
+								D3DXVECTOR3 vMODEL( vVERTEX.m_fPosX, vVERTEX.m_fPosY, vVERTEX.m_fPosZ);
+
+								for( int j=0; j<=WEIGHT_COUNT; j++)
+								{
+									int nBONE = INT((vVERTEX.m_dwMatIndex >> (8 * j)) & 0xFF);
+									FLOAT f = GetWeight( vVERTEX, j) * vCORNER[n];
+									int k = 0;
+
+									if( !nBONE || nBONE > INT(pMESH->m_dwNodeCount) || f <= 0.0f )
+										continue;
+									while( k < nAll && vBONE[k] != nBONE )
+										k++;
+									if( k == nAll )
+									{
+										vBONE[k] = nBONE;
+										vPOS[k] = D3DXVECTOR3( 0.0f, 0.0f, 0.0f);
+										fWEIGHT[k] = 0.0f;
+										nAll++;
+									}
+
+									D3DXVECTOR3 vLOCAL;
+									D3DXVec3TransformCoord( &vLOCAL, &vMODEL, &pMESH->m_pBones[nBONE - 1]);
+									vPOS[k] += vLOCAL * f;
+									fWEIGHT[k] += f;
+								}
+							}
+
+							TSADDLE& vSADDLE = m_vSADDLE[r / FINE][q / FINE];
+							FLOAT fSum = 0.0f;
+							vSADDLE.m_nBone = 0;
+							while( vSADDLE.m_nBone < SADDLE_BONE )
+							{
+								int nMost = -1;
+								for( int k=0; k<nAll; k++)
+									if( fWEIGHT[k] > 0.01f && (nMost < 0 || fWEIGHT[k] > fWEIGHT[nMost]) )
+										nMost = k;
+								if( nMost < 0 )
+									break;
+								vSADDLE.m_vBONE[vSADDLE.m_nBone] = vBONE[nMost];
+								vSADDLE.m_vPOS[vSADDLE.m_nBone] = vPOS[nMost];
+								vSADDLE.m_fWeight[vSADDLE.m_nBone] = fWEIGHT[nMost];
+								fSum += fWEIGHT[nMost];
+								fWEIGHT[nMost] = 0.0f;
+								vSADDLE.m_nBone++;
+							}
+							for( int k=0; k<vSADDLE.m_nBone; k++)
+							{
+								vSADDLE.m_vPOS[k] /= fSum;
+								vSADDLE.m_fWeight[k] /= fSum;
+							}
+							m_bSaddle = TRUE;
+						}
+				}
+			}
+		}
+}
+
+// Where the back of the mount is in this picture. The cloak has one chain, it lies on the highest
+// point across its width.
+void CTCloak::CalcSaddle( CTachyonObject *pMOUNT, const D3DXMATRIX& vRIDER)
+{
+	m_vUP = D3DXVECTOR3( vRIDER._21, vRIDER._22, vRIDER._23);
+	m_vBEHIND = D3DXVECTOR3( vRIDER._31, vRIDER._32, vRIDER._33);
+	if( !Normalize(m_vUP) || !Normalize(m_vBEHIND) )
+	{
+		m_bSaddle = FALSE;
+		return;
+	}
+	m_nRow = 0;
+
+	for( int i=0; i<SADDLE_ROW; i++)
+	{
+		FLOAT fHeight = -FLT_MAX;
+		FLOAT fPlace = 0.0f;
+		int nCount = 0;
+
+		for( int j=0; j<SADDLE_COLUMN; j++)
+		{
+			const TSADDLE& vSADDLE = m_vSADDLE[i][j];
+			if(!vSADDLE.m_nBone)
+				continue;
+
+			D3DXVECTOR3 vPOS( 0.0f, 0.0f, 0.0f);
+			for( int k=0; k<vSADDLE.m_nBone; k++)
+			{
+				const D3DXMATRIX& vBONE = pMOUNT->m_pBone[vSADDLE.m_vBONE[k]];
+				vPOS += Turn( vSADDLE.m_vPOS[k], vBONE) + (GetPos(vBONE) - m_vROOT) * vSADDLE.m_fWeight[k];
+			}
+			fHeight = max( fHeight, min( Dot( vPOS, m_vUP), -SADDLE_TOP * m_fScale));
+			fPlace += Dot( vPOS, m_vBEHIND);
+			nCount++;
+		}
+
+		// In order, also when the mount bends.
+		if( nCount && (!m_nRow || fPlace / nCount > m_vPLACE[m_nRow - 1] + 0.001f) )
+		{
+			m_vHEIGHT[m_nRow] = fHeight;
+			m_vPLACE[m_nRow] = fPlace / nCount;
+			m_nRow++;
+		}
+	}
+}
+
+FLOAT CTCloak::GetSink( const D3DXVECTOR3& vPOS)
+{
+	FLOAT f = Dot( vPOS, m_vBEHIND);
+
+	if( !m_nRow || f < 0.0f || f > m_vPLACE[m_nRow - 1] + 0.1f * m_fScale )
+		return 0.0f;
+
+	int nROW = 0;
+	while( nROW < m_nRow && m_vPLACE[nROW] < f )
+		nROW++;
+
+	FLOAT fHeight = m_vHEIGHT[min( nROW, m_nRow - 1)];
+	if( nROW && nROW < m_nRow )
+		fHeight = m_vHEIGHT[nROW - 1] + (fHeight - m_vHEIGHT[nROW - 1]) * (f - m_vPLACE[nROW - 1]) / (m_vPLACE[nROW] - m_vPLACE[nROW - 1]);
+
+	return max( 0.0f, fHeight + SADDLE_GAP * m_fScale - Dot( vPOS, m_vUP));
+}
+
+void CTCloak::Drape( D3DXVECTOR3 *pPOSE)
+{
+	const FLOAT vCHECK[] = { 0.4f, 0.6f, 0.8f, 1.0f };
+	D3DXVECTOR3 vNEW[MAX_POINT];
+
+	vNEW[0] = pPOSE[0];
+	for( int i=1; i<m_nPoint; i++)
+	{
+		D3DXVECTOR3 vPIECE = pPOSE[i] - pPOSE[i - 1];
+		FLOAT fLength = Length(vPIECE);
+		FLOAT fUp = Dot( vPIECE, m_vUP);
+		D3DXVECTOR3 vFLAT = vPIECE - m_vUP * fUp;
+		FLOAT fFlat = Length(vFLAT);
+
+		if( fLength < 1e-4f )
+		{
+			vNEW[i] = vNEW[i - 1];
+			continue;
+		}
+		// Past the saddle it falls onto the mount by its own weight, whatever the animation does.
+		if( i > 1 )
+			fUp = min( fUp, -fLength * DRAPE_FALL);
+		vFLAT = fFlat > fLength * 0.05f && Dot( vFLAT, m_vBEHIND) > 0.0f ? vFLAT / fFlat : m_vBEHIND;
+		vPIECE = vFLAT * sqrtf(max( 0.0f, fLength * fLength - fUp * fUp)) + m_vUP * fUp;
+
+		for( int j=0; j<12; j++)
+		{
+			FLOAT fRaise = 0.0f;
+			for( int k=0; k<4; k++)
+				fRaise = max( fRaise, GetSink(vNEW[i - 1] + vPIECE * vCHECK[k]) / vCHECK[k]);
+			if( fRaise < 0.004f * m_fScale )
+				break;
+			fUp = min( fUp + fRaise * 0.5f, fLength * DRAPE_SIN);
+			vPIECE = vFLAT * sqrtf(max( 0.0f, fLength * fLength - fUp * fUp)) + m_vUP * fUp;
+		}
+		vNEW[i] = vNEW[i - 1] + vPIECE;
+	}
+	memcpy( pPOSE, vNEW, sizeof(D3DXVECTOR3) * m_nPoint);
 }
 
 // Every piece keeps its length and stays near the direction it has in the animation.
@@ -394,7 +682,7 @@ void CTCloak::KeepShape( const D3DXVECTOR3 *pPOSE)
 			vDIR = Normalize(vSIDE) ? vPOSE * BEND_COS + vSIDE * BEND_SIN : vPOSE;
 		}
 
-		FLOAT fHigh = Limit( vDIR.y, max( vPOSE.y - DROOP, -1.0f), min( vPOSE.y + RISE, 1.0f));
+		FLOAT fHigh = Limit( vDIR.y, max( vPOSE.y - m_pCLOTH->m_fDroop, -1.0f), min( vPOSE.y + m_pCLOTH->m_fRise, 1.0f));
 		if( fHigh != vDIR.y )
 		{
 			D3DXVECTOR3 vFLAT( vDIR.x, 0.0f, vDIR.z);
@@ -420,7 +708,7 @@ void CTCloak::Step( const D3DXVECTOR3 *pPOSE, const D3DXVECTOR3& vROOTVEL, const
 	FLOAT t = vFX.m_fTime;
 
 	// The body of the animation moves in jerks from key to key: the cloth takes a part along.
-	D3DXVECTOR3 vJERK = (vROOTVEL - m_vVEL[0]) * CARRY;
+	D3DXVECTOR3 vJERK = (vROOTVEL - m_vVEL[0]) * m_pCLOTH->m_fCarry;
 
 	m_vPOS[0] = D3DXVECTOR3( 0.0f, 0.0f, 0.0f);
 	m_vVEL[0] = vROOTVEL;
@@ -437,14 +725,14 @@ void CTCloak::Step( const D3DXVECTOR3 *pPOSE, const D3DXVECTOR3& vROOTVEL, const
 			(0.6f * (0.3f + fSway) + 0.8f * fSide) * vFX.m_fWind * WIND);
 
 		D3DXVECTOR3 vAIR = vWIND - m_vVEL[i];
-		vAIR *= AIR / (1.0f + Length(vAIR) / AIR_FULL);
+		vAIR *= m_pCLOTH->m_fAir / (1.0f + Length(vAIR) / AIR_FULL);
 
-		D3DXVECTOR3 vACC = (m_vPOS[i - 1] + pPOSE[i] - pPOSE[i - 1] - m_vPOS[i]) * PULL + (m_vVEL[i - 1] - m_vVEL[i]) * DAMP + vAIR;
-		vACC.y -= GRAVITY * m_fScale;
+		D3DXVECTOR3 vACC = (m_vPOS[i - 1] + pPOSE[i] - pPOSE[i - 1] - m_vPOS[i]) * m_pCLOTH->m_fPull + (m_vVEL[i - 1] - m_vVEL[i]) * m_pCLOTH->m_fDamp + vAIR;
+		vACC.y -= m_pCLOTH->m_fGravity * m_fScale;
 
 		// The cloth flaps the more the faster it is carried along, most at its end.
 		FLOAT fFlap = sinf( t * 9.0f - i * 1.3f + m_vSIDE[1][1] * 40.0f) * 0.6f + sinf( t * 13.7f - i * 2.1f) * 0.4f;
-		vACC += (m_vBACK * fFlap + m_vACROSS[i] * (0.5f * sinf( t * 7.1f - i * 0.8f))) * (FLUTTER * fSpeed * i / FLOAT(m_nPoint - 1));
+		vACC += (m_vBACK * fFlap + m_vACROSS[i] * (0.5f * sinf( t * 7.1f - i * 0.8f))) * (m_pCLOTH->m_fFlutter * fSpeed * i / FLOAT(m_nPoint - 1));
 
 		m_vVEL[i] += vACC * fStep + vJERK;
 		m_vPOS[i] += (m_vVEL[i] - vROOTVEL) * fStep;
@@ -473,6 +761,7 @@ BOOL CTCloak::Apply( LPD3DXMATRIX pBone,
 					 CTachyonMesh *pMESH,
 					 CTachyonAnimation *pANI,
 					 CTachyonMAP *pGROUND,
+					 CTachyonObject *pMOUNT,
 					 const TCLOAKFX& vFX,
 					 DWORD dwTick)
 {
@@ -502,7 +791,50 @@ BOOL CTCloak::Apply( LPD3DXMATRIX pBone,
 		vPOSE[m_nBone] = vPOSE[m_nBone - 1] + Turn( m_vTIP, pBone[m_vBONE[m_nBone - 1] + 1]);
 	}
 
-	if( !m_bValid || dwTick > PAUSE || Length(vROOT - m_vROOT) > TELEPORT )
+	// The own character is drawn a second time at the end of the picture: that is no movement.
+	BOOL bJump = Length(vROOT - m_vROOT) > TELEPORT;
+	if( m_bValid && !dwTick && bJump )
+		return FALSE;
+
+	static const TCLOTH vWALK = {
+		38.0f,		// pulled to the animation, 1/s^2
+		4.5f,		// brake of the swing around the point above, 1/s
+		3.0f,		// the animation hangs already: only what swings up falls
+		0.5f,		// how much the air holds it back, 1/s
+		0.4f,		// how much of a jerk of the body it takes along
+		0.35f,		// flapping, m/s^2 for each m/s the character moves
+		0.25f,		// how much steeper than the animation it may hang: no sinking into a bench
+		0.4f };		// and how much higher it may fly
+	static const TCLOTH vRIDE = { 26.0f, 4.5f, 4.0f, 1.1f, 0.4f, 0.45f, 0.35f, 0.5f };
+
+	m_fScale = Length(D3DXVECTOR3( pBone[0]._21, pBone[0]._22, pBone[0]._23));
+	m_pCLOTH = pMOUNT ? &vRIDE : &vWALK;
+	if( m_pMOUNT != pMOUNT || (pMOUNT && (m_pMOUNTOBJ != pMOUNT->m_OBJ.m_pOBJ || m_nMountPart != pMOUNT->m_OBJ.m_mapDRAW.size())) )
+	{
+		m_pMOUNT = pMOUNT;
+		m_bSaddle = FALSE;
+		if(pMOUNT)
+		{
+			m_pMOUNTOBJ = pMOUNT->m_OBJ.m_pOBJ;
+			m_nMountPart = pMOUNT->m_OBJ.m_mapDRAW.size();
+			memcpy( m_vPOSE, vPOSE, sizeof(m_vPOSE));
+			InitSaddle( pMOUNT, pBone[0], vROOT);
+		}
+	}
+
+	D3DXVECTOR3 vANI[MAX_POINT];
+	memcpy( vANI, vPOSE, sizeof(vANI));
+	if(m_bSaddle)
+	{
+		D3DXVECTOR3 vKEEP = m_vROOT;
+		m_vROOT = vROOT;
+		CalcSaddle( pMOUNT, pBone[0]);
+		m_vROOT = vKEEP;
+		if(m_bSaddle)
+			Drape(vPOSE);
+	}
+
+	if( !m_bValid || dwTick > PAUSE || bJump )
 	{
 		for( int i=0; i<m_nPoint; i++)
 		{
@@ -524,7 +856,6 @@ BOOL CTCloak::Apply( LPD3DXMATRIX pBone,
 		const D3DXVECTOR3 vBEHIND( 0.0f, 0.0f, 1.0f);
 		D3DXMATRIX vSKIN = pMESH->m_pBones[m_nChest] * pBone[m_nChest + 1];
 
-		m_fScale = Length(D3DXVECTOR3( pBone[0]._21, pBone[0]._22, pBone[0]._23));
 		m_vBACK = Turn( vBEHIND, vSKIN);
 		if(!Normalize(m_vBACK))
 			m_vBACK = vBEHIND;
@@ -589,7 +920,7 @@ BOOL CTCloak::Apply( LPD3DXMATRIX pBone,
 
 		if( i + 1 < m_nPoint )
 		{
-			D3DXVECTOR3 vFROM = vPOSE[i + 1] - vPOSE[i];
+			D3DXVECTOR3 vFROM = vANI[i + 1] - vANI[i];
 			D3DXVECTOR3 vTO = m_vPOS[i + 1] - m_vPOS[i];
 
 			vPIECE = vFROM;

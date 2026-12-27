@@ -145,6 +145,7 @@ CTachyonObject::CTachyonObject()
 	m_nKeyBase(-1),
 	m_pCLOAK(NULL),
 	m_dwCloakTick(0),
+	m_pCARRIER(NULL),
 	m_pHost(NULL),
 	m_dwOBJSFXFuncID(0),
 	m_dwACTSFXFuncID(0),
@@ -1296,7 +1297,7 @@ void CTachyonObject::ApplyCloak(CD3DDevice *pDevice, CTachyonAnimation *pANI)
 	if(!m_pCLOAK)
 		m_pCLOAK = new CTCloak();
 
-	m_pCLOAK->Apply( m_pBone, (*itCLK).second->m_pMESH->m_pMESH, pANI, m_pGROUND, vFX, m_dwCloakTick);
+	m_pCLOAK->Apply( m_pBone, (*itCLK).second->m_pMESH->m_pMESH, pANI, m_pGROUND, m_pCARRIER, vFX, m_dwCloakTick);
 	m_dwCloakTick = 0;
 }
 
@@ -2100,7 +2101,9 @@ void CTachyonObject::Render(CD3DDevice *pDevice, CD3DCamera *pCamera, BYTE bNoBl
 			pEQUIP->m_vPosition *= m_pBone[(*itOBJ).first];
 			pEQUIP->m_bAlpha = m_bAlpha;
 			pEQUIP->m_bLOD = m_bLOD;
+			pEQUIP->m_pCARRIER = this;
 			pEQUIP->Render( pDevice, pCamera);
+			pEQUIP->m_pCARRIER = NULL;
 			pEQUIP->m_vPosition = vPosition;
 		}
 	}

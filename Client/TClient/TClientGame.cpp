@@ -2835,7 +2835,9 @@ void CTClientGame::RenderTOBJ( LPLISTTOBJBASE pLIST,
 			RenderTOBJ( *itTOBJ, dwTick);
 	CTachyonMesh::EndGlobalDraw(m_pDevice->m_pDevice);
 
-	RenderTOBJ( m_pMainChar, dwTick);
+	// A rider is drawn by the mount, its own place is the origin of the world.
+	if(!m_pMainChar->GetRidingPet())
+		RenderTOBJ( m_pMainChar, dwTick);
 
 	fDepthBias = EXTBIAS_BASE;
 	m_pDevice->m_pDevice->SetRenderState( D3DRS_DEPTHBIAS, *((LPDWORD) &fDepthBias));

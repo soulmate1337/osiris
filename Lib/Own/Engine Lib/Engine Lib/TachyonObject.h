@@ -254,6 +254,7 @@ public:
 	int m_nKeyBase;
 	class CTCloak *m_pCLOAK;	// made when a cloak is drawn first
 	DWORD m_dwCloakTick;		// ms since the cloak moved
+	CTachyonObject *m_pCARRIER;	// what this one is tied to, only while it is drawn as its equipment
 	BYTE m_bBlend;
 
 public:
