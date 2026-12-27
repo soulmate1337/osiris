@@ -19,7 +19,7 @@ int main()
 	assert(basicSkill(255, true) == 0);
 
 	const Hit precision{0.f, 100.f};
-	const Hit assist{.00872687f, 100.f};
+	const Hit assist{assistGap, 100.f};
 	const auto straight = [](float x, float y, float z) {
 		return measure(x, y, z, 2.f, .5f, 0.f, 0.f, 1.f);
 	};
@@ -35,7 +35,10 @@ int main()
 	const auto nearMiss = straight(.55f, -1, 10);
 	assert(!nearMiss.betterThan(precision));
 	assert(nearMiss.betterThan(assist));
-	assert(!straight(.6f, -1, 10).betterThan(assist));
+	// Ten units away, 0.11 outside the capsule now qualifies, 0.12 still misses.
+	assert(straight(.61f, -1, 10).betterThan(assist));
+	assert(!straight(.61f, -1, 10).betterThan(precision));
+	assert(!straight(.62f, -1, 10).betterThan(assist));
 	assert(direct.betterThan(nearMiss));
 	assert(straight(0, -1, 20).betterThan(nearMiss));
 	assert(straight(.53f, -1, 10).betterThan(nearMiss));

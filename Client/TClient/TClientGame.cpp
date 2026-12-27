@@ -1476,8 +1476,7 @@ void CTClientGame::UpdateCameraAim()
 	D3DXVECTOR3 eye = m_pCamera->GetCameraPosition(center.x, center.y);
 	D3DXVECTOR3 ray = m_pCamera->GetRayDirection(center.x, center.y);
 	D3DXVec3Normalize(&ray, &ray);
-	constexpr float halfDegree = .00872687f; // tan(0.5 degrees)
-	CameraAim::Hit best = {camera.assist ? halfDegree : 0.f, TARGET_DIST};
+	CameraAim::Hit best = {camera.assist ? CameraAim::assistGap : 0.f, TARGET_DIST};
 	CTClientObjBase* preview = nullptr;
 	auto scan = [&](LPLISTTOBJBASE objects)
 	{
@@ -2937,8 +2936,12 @@ void CTClientGame::RenderTOBJ( LPLISTTOBJBASE pLIST,
 			!(*itTOBJ)->m_bLastDraw )
 			RenderTOBJ( *itTOBJ, dwTick);
 
-		if( (*itTOBJ) == m_pTARGET )
-			pTARGET = m_pTARGET;
+		// Follow the same preview as the HP panel without changing a cast in progress.
+		const auto& aim = m_actionCamera.aim;
+		if (m_actionCamera.active
+			? aim.valid && (*itTOBJ)->m_bType == aim.type && (*itTOBJ)->m_dwID == aim.id
+			: *itTOBJ == m_pTARGET)
+			pTARGET = *itTOBJ;
 	}
 	CTachyonMesh::EndGlobalDraw(m_pDevice->m_pDevice);
 
@@ -2991,7 +2994,8 @@ void CTClientGame::RenderTOBJ( LPLISTTOBJBASE pLIST,
 
 		m_pDevice->m_pDevice->SetRenderState( D3DRS_DEPTHBIAS, *((LPDWORD) &fDepthBias));
 		m_pDevice->m_pDevice->SetTexture( 0, CTClientObjBase::m_pTSELECT->GetTexture());
-		m_pDevice->m_pDevice->SetRenderState( D3DRS_TEXTUREFACTOR, GetObjectColor(pTARGET));
+		m_pDevice->m_pDevice->SetRenderState(D3DRS_TEXTUREFACTOR,
+			m_actionCamera.active ? 0xFFFFFFFF : GetObjectColor(pTARGET));
 
 		vKEY = CTClientObjBase::m_pTSELECT->GetUV();
 		CTMath::GetUVMatrix( &vUV, &vKEY);

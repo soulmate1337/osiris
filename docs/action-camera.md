@@ -7,7 +7,7 @@ braucht weiterhin ein gültiges Ziel.
 | Eingabe | Funktion |
 | --- | --- |
 | Strg + Tab | Zwischen klassischer Steuerung und Action-Kamera wechseln |
-| Strg + Umschalt + Tab | Zwischen präzisem Zielen und 0,5° zusätzlicher Toleranz wechseln |
+| Strg + Umschalt + Tab | Zwischen präzisem Zielen und 0,65° zusätzlicher Toleranz wechseln |
 | Mittlere Maustaste halten | Mauszeiger freigeben |
 | Maus bewegen, Mausrad | Kamera drehen, zoomen |
 | W, A, S, D | In Blickrichtung laufen, seitlich bewegen und rückwärts laufen |
@@ -25,8 +25,9 @@ der Skillleiste. Die bisherigen Waffen- und Reichweitenregeln gelten weiterhin.
 Der Client speichert unter `[ActionCamera]` den Modus, die Zielhilfe und die
 Verschiebung zur Bildschirmmitte in `Enabled`, `Assist`, `OffsetX` und `OffsetY`.
 Fadenkreuz, Zielstrahl und Bodenvorschau verwenden dieselbe Position.
-Die Zielhilfe bewegt
-die Kamera nicht. Ein direkt erfasster Körper hat Vorrang. Die Vorschau
+Der weiße Bodenring markiert das Ziel der Lebensanzeige, auch während ein
+Zauber auf ein anderes Ziel läuft. Die Zielhilfe bewegt die Kamera nicht.
+Ein direkt erfasster Körper hat Vorrang. Die Vorschau
 nutzt Objekt-ID und Typ getrennt von der klassischen Auswahl. Bei
 vorgemerkten Einzelzielskills wird das Ziel vor Ausführung erneut aufgelöst.
 

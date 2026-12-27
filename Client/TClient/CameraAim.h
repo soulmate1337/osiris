@@ -24,6 +24,9 @@ namespace CameraAim
 		return classID < sizeof(skills) / sizeof(skills[0]) ? skills[classID][secondary] : 0;
 	}
 
+	// Additional tolerance outside the projected body, independent of resolution.
+	constexpr float assistGap = .01134513f; // tan(0.65 degrees)
+
 	struct Hit
 	{
 		float gap;   // angular miss (tangent), zero for a direct hit
