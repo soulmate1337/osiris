@@ -35,6 +35,8 @@ public sealed partial class MapService
             return;
         }
 
+        if (OperatorCommand(s, ch, talk)) return;                                               // MapService.Gm.cs
+
         switch (group)
         {
             case ChatGroup.Near:

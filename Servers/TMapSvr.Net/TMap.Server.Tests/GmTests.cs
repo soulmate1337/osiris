@@ -87,6 +87,37 @@ public class GmTests
         Assert.Equal(("Bob", "Gina"), (r.ReadString(), r.ReadString()));
     }
 
+    [Theory]
+    [InlineData("!gold 3", 3_000_000)]
+    [InlineData("!Silver 20", 20_000)]
+    [InlineData("00000000!gold 1", 1_000_000)]                                               // as the chat box sends it
+    [InlineData("!gold 100001", 0)]
+    [InlineData("!gold -1", 0)]
+    [InlineData("!gold x", 0)]
+    public async Task AnOperator_GivesItselfMoney_Unseen(string line, long expected)
+    {
+        var x = await Open();
+        long before = x.G.MoneyTotal;
+        await Client(x.Sg, x.H, new PacketWriter(Msg.CS_CHAT_REQ).WriteString("Gina").WriteByte((byte)ChatGroup.Near).WriteUInt32(0).WriteString("").WriteString(line));
+        Assert.Equal(before + expected, x.G.MoneyTotal);
+        Assert.Equal(expected != 0, x.Cg.Has(Msg.CS_MONEY_ACK));
+        Assert.False(x.Cb.Has(Msg.CS_CHAT_ACK));
+    }
+
+    [Fact]
+    public async Task AnyoneElsesMoneyLine_GivesNothing_AndSaysWhy()
+    {
+        var x = await Open();
+        long before = x.B.MoneyTotal;
+        await Client(x.Sb, x.H, new PacketWriter(Msg.CS_CHAT_REQ).WriteString("Bob").WriteByte((byte)ChatGroup.Near).WriteUInt32(0).WriteString("").WriteString("!gold 3"));
+        Assert.Equal(before, x.B.MoneyTotal);
+        Assert.False(x.Cb.Has(Msg.CS_MONEY_ACK));
+        Assert.False(x.Cg.Has(Msg.CS_CHAT_ACK));                                              // only Bob is told
+        var r = new PacketReader(x.Cb.Last(Msg.CS_CHAT_ACK)!);
+        r.ReadByte(); r.ReadUInt32(); r.ReadString();
+        Assert.Contains("not an operator (character 2 \"Bob\", 1 operators)", r.ReadString());
+    }
+
     [Fact]
     public async Task APlayersPosition_IsGivenForTheGm()
     {

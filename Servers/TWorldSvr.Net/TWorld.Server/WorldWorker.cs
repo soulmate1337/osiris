@@ -32,6 +32,27 @@ public sealed class WorldWorker : BackgroundService
         _log = loggerFactory.CreateLogger<WorldWorker>();
     }
 
+    /// <summary>Pings the database until it answers, for up to two minutes; the last failure is thrown. After a
+    /// host reboot Docker starts every container at once (depends_on only holds for "compose up"), and SQL Server
+    /// needs a while to open its databases: a single try left the server running without them for good.</summary>
+    private async Task WaitForDbAsync(Func<CancellationToken, Task> ping, CancellationToken token)
+    {
+        var giveUp = DateTime.UtcNow.AddMinutes(2);
+        while (true)
+        {
+            try
+            {
+                await ping(token);
+                return;
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && DateTime.UtcNow < giveUp)
+            {
+                _log.LogInformation("Waiting for the database ({Error}).", ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(3), token);
+            }
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var state = new WorldState();
@@ -46,7 +67,7 @@ public sealed class WorldWorker : BackgroundService
             try
             {
                 globalDb = new GlobalDatabase(_opt.Db.GlobalConnectionString);
-                await globalDb.PingAsync(stoppingToken);
+                await WaitForDbAsync(globalDb.PingAsync, stoppingToken);
                 if (_opt.Nation is null) nation = await globalDb.GetNationAsync(stoppingToken);
             }
             catch (Exception ex)
@@ -65,7 +86,7 @@ public sealed class WorldWorker : BackgroundService
             gameDb = new GameDatabase(_opt.Db.GameConnectionString);
             try
             {
-                await gameDb.PingAsync(stoppingToken);
+                await WaitForDbAsync(gameDb.PingAsync, stoppingToken);
                 state.GenRecallId = await gameDb.GetRecallIdAsync(stoppingToken);
                 await LoadServerMessagesAsync(gameDb, state, stoppingToken);
                 await LoadRpsAsync(gameDb, state, stoppingToken);
