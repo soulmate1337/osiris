@@ -386,6 +386,7 @@
     <ClCompile Include="TachyonMAP.cpp" />
     <ClCompile Include="TachyonMedia.cpp" />
     <ClCompile Include="TachyonMesh.cpp" />
+    <ClCompile Include="TachyonCloak.cpp" />
     <ClCompile Include="TachyonObject.cpp" />
     <ClCompile Include="TachyonRes.cpp" />
     <ClCompile Include="TachyonInput.cpp" />
@@ -430,6 +431,7 @@
     <ClInclude Include="TachyonMAP.h" />
     <ClInclude Include="TachyonMedia.h" />
     <ClInclude Include="TachyonMesh.h" />
+    <ClInclude Include="TachyonCloak.h" />
     <ClInclude Include="TachyonObject.h" />
     <ClInclude Include="TachyonRes.h" />
     <ClInclude Include="TachyonInput.h" />

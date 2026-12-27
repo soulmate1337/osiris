@@ -1618,6 +1618,7 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 		CTClientObjBase::GetCullDIST() / 2.0f);
 	TPERF_LAP("sfx render");
 	m_pDevice->m_pDevice->EndWorldFX();
+	CTachyonObject::m_pGROUND = NULL;
 
 	m_pDevice->m_pDevice->SetRenderState( D3DRS_FOGENABLE, FALSE);
 
@@ -2647,6 +2648,8 @@ void CTClientGame::BeginWorldFX()
 		m_pDevice->m_pDevice->BeginWorldFX(vWORLD);
 		bSunShadow = m_pDevice->m_pDevice->HasShadowFX();
 	}
+
+	CTachyonObject::m_pGROUND = !m_vMAP.m_dwHouseID && m_vMAP.m_dwBspID == NODEID_NULL ? m_vMAP.m_pMAP : NULL;
 
 	// The shadows baked into the map would darken the same places again.
 	CTachyonHUGEMAP::m_bHideShadow = bSunShadow ? TRUE : FALSE;

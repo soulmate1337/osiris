@@ -14,6 +14,7 @@ set(EngineLib_SOURCES
     T3DTexture.cpp
     TachyonAnimation.cpp
     TachyonApp.cpp
+    TachyonCloak.cpp
     TachyonBSPMAP.cpp
     TachyonCompressor.cpp
     TachyonEXTMAP.cpp

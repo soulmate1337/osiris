@@ -78,6 +78,9 @@
     <ClCompile Include="TachyonMesh.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="TachyonCloak.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="TachyonObject.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -201,6 +204,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="TachyonMesh.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TachyonCloak.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="TachyonObject.h">

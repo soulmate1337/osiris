@@ -6206,9 +6206,13 @@ BYTE CTClientObjBase::ForecastHeight(CTClientMAP *pTMAP,
 void CTClientObjBase::CalcTick(LPTRENDERDEVICE pDevice,
 	DWORD dwTick)
 {
+	// The cloak follows the real time, not the pace of the steps.
+	DWORD dwCloakTick = m_dwCloakTick + dwTick;
+
 	CTachyonObject::CalcTick(
 		pDevice,
 		m_wMoveDIR != MOVE_NONE ? DWORD(m_fSpeedFactor * FLOAT(dwTick)) : dwTick);
+	m_dwCloakTick = dwCloakTick;
 
 	if (m_bRootID)
 		CalcSUBTick(pDevice, dwTick);
@@ -6435,6 +6439,7 @@ void CTClientObjBase::ApplyMatrix(CD3DDevice *pDevice)
 					m_bRootID,
 					pTSUBANI->m_pANI->m_fLocalTime,
 					0.0f);
+				ApplyCloak( pDevice, pDATA->m_pAni);
 
 				if (m_bUseSHADER)
 				{

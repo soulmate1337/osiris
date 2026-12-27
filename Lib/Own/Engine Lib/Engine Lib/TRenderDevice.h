@@ -87,6 +87,14 @@ struct TWORLDFX
 	FLOAT m_fFog;				// the fog setting of the game: 0 none, 1 as in GraphicsPoC.ini
 };
 
+// What moves the cloaks (TachyonCloak.h).
+struct TCLOAKFX
+{
+	D3DXVECTOR3 m_vCAMERA;
+	FLOAT m_fTime;				// seconds
+	FLOAT m_fWind;				// LeafWind of GraphicsPoC.ini, 0 in houses
+};
+
 // What draw calls do for the shadow map of the world effects.
 enum TSHADOWCAST
 {
@@ -224,6 +232,9 @@ public:
 	virtual void SetShadowCast( BYTE bCAST) {}
 	virtual void ShadeWorldFX() {}
 	virtual void EndWorldFX() {}
+
+	// FALSE when cloaks keep the animation of the game (TachyonCloak.h).
+	virtual BOOL GetCloakFX( TCLOAKFX *pFX) { return FALSE; }
 
 	// The air of the world effects: mist, shafts of light. After the water and before the
 	// effects of skills, which stay clear. EndWorldFX does it when it was not called.

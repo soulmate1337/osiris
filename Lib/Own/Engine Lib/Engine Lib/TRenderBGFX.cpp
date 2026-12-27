@@ -2378,6 +2378,18 @@ namespace
 			return m_bWorldFX;
 		}
 
+		BOOL GetCloakFX( TCLOAKFX *pFX) override
+		{
+			if( !m_bWorldFX || !m_vPOSTFX.m_vOPT.m_nCloaks )
+				return FALSE;
+
+			pFX->m_vCAMERA = m_vPOSTFX.GetCamera();
+			pFX->m_fTime = m_vPOSTFX.GetTime();
+			pFX->m_fWind = m_vPOSTFX.HasSun() ? m_vPOSTFX.m_vOPT.m_fLeafWind : 0.0f;
+
+			return TRUE;
+		}
+
 		BOOL HasShadowFX() override { return m_bWorldFX && m_vPOSTFX.HasShadow(); }
 		void SetShadowCast( BYTE bCAST) override { m_bShadowCast = HasShadowFX() ? bCAST : BYTE(TSHADOWCAST_NONE); }
 

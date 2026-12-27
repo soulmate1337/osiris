@@ -170,6 +170,12 @@ public:
 
 protected:
 	virtual void ApplyMatrix( CD3DDevice *pDevice);
+
+	// The cloth of the cloak, on the bones GetFrameMatrix left in m_pBone.
+	void ApplyCloak(
+		CD3DDevice *pDevice,
+		CTachyonAnimation *pANI);
+
 	virtual void ApplyTexture(
 		CD3DDevice *pDevice,
 		LPOBJTEX pTEX,
@@ -186,6 +192,7 @@ public:
 	static CTachyonMedia *m_pMedia;
 	static FLOAT m_fMipFactor;
 	static DWORD m_dwBlend;
+	static CTachyonMAP *m_pGROUND;	// the open country while its world is drawn, for the cloaks
 	static BYTE m_bShadowOnly;		// drawn for the shadow map alone: no sounds and effects
 
 public:
@@ -245,6 +252,8 @@ public:
 	BYTE m_bSFX;
 	BYTE m_bLOD;
 	int m_nKeyBase;
+	class CTCloak *m_pCLOAK;	// made when a cloak is drawn first
+	DWORD m_dwCloakTick;		// ms since the cloak moved
 	BYTE m_bBlend;
 
 public:

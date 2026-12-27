@@ -68,6 +68,7 @@ struct TPOSTFXOPTION
 	FLOAT m_fBodyRound = 1.0f;
 	FLOAT m_fBodyDistance = 35.0f;
 	FLOAT m_fBodyShine = 1.0f;
+	int m_nCloaks = 1;
 
 	int m_nLeaves = 1;
 	FLOAT m_fLeafLight = 1.0f;
@@ -167,6 +168,7 @@ struct TPOSTFXOPTION
 			{ "CharacterRounding", &m_fBodyRound, NULL },
 			{ "CharacterDistance", &m_fBodyDistance, NULL },
 			{ "CharacterShine", &m_fBodyShine, NULL },
+			{ "CloakPhysics", NULL, &m_nCloaks },
 			{ "Leaves", NULL, &m_nLeaves },
 			{ "LeafLight", &m_fLeafLight, NULL },
 			{ "LeafWind", &m_fLeafWind, NULL },

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "TachyonWnd.h"
+#include "TachyonCloak.h"
 
 namespace
 {
@@ -83,6 +84,7 @@ CTachyonMedia *CTachyonObject::m_pMedia = NULL;
 
 FLOAT CTachyonObject::m_fMipFactor = DEF_MIPFACTOR;
 DWORD CTachyonObject::m_dwBlend = DEF_BLENDTICK;
+CTachyonMAP *CTachyonObject::m_pGROUND = NULL;
 BYTE CTachyonObject::m_bShadowOnly = FALSE;
 
 void tagOBJINST::Release()
@@ -141,6 +143,8 @@ CTachyonObject::CTachyonObject()
 
 	m_dwTexTick(0),
 	m_nKeyBase(-1),
+	m_pCLOAK(NULL),
+	m_dwCloakTick(0),
 	m_pHost(NULL),
 	m_dwOBJSFXFuncID(0),
 	m_dwACTSFXFuncID(0),
@@ -179,6 +183,8 @@ CTachyonObject::CTachyonObject()
 
 CTachyonObject::~CTachyonObject()
 {
+	delete m_pCLOAK;
+
 	if( m_OBJ.m_pOBJ && m_OBJ.m_pOBJ->m_pRES )
 		m_OBJ.m_pOBJ->m_pRES->ReleaseOBJ(m_OBJ.m_pOBJ);
 
@@ -533,6 +539,8 @@ void CTachyonObject::InitOBJ( LPOBJECT pOBJ)
 	m_fKeyTime = 0.0f;
 	m_dwTexTick = 0;
 	m_nKeyBase = -1;
+	if(m_pCLOAK)
+		m_pCLOAK->Reset();
 }
 
 void CTachyonObject::InitOBJ( CD3DDevice *pDevice, LPMAPOBJ pOBJ)
@@ -1066,6 +1074,7 @@ void CTachyonObject::CalcTick( LPTRENDERDEVICE pDevice, DWORD dwTick)
 {
 	LPANI pANI = GetCurANI();
 
+	m_dwCloakTick += dwTick;
 	ResetSND( &m_mapOBJSND, TRUE);
 	if( pANI && pANI->m_pANI )
 	{
@@ -1268,6 +1277,29 @@ LPD3DXMATRIX CTachyonObject::GetMeshMatrix()
 	return NULL;
 }
 
+void CTachyonObject::ApplyCloak(CD3DDevice *pDevice, CTachyonAnimation *pANI)
+{
+	const DWORD CLK_BACK = 0x557E;		// ID_CLK_BACK of the client
+
+	MAPCLKINST::iterator itCLK = m_OBJ.m_mapCLK.find(CLK_BACK);
+	if( itCLK == m_OBJ.m_mapCLK.end() || !(*itCLK).second->m_pMESH || !(*itCLK).second->m_pMESH->m_pMESH )
+	{
+		if(m_pCLOAK)
+			m_pCLOAK->Reset();
+		return;
+	}
+
+	TCLOAKFX vFX;
+	if(!pDevice->m_pDevice->GetCloakFX(&vFX))
+		return;
+
+	if(!m_pCLOAK)
+		m_pCLOAK = new CTCloak();
+
+	m_pCLOAK->Apply( m_pBone, (*itCLK).second->m_pMESH->m_pMESH, pANI, m_pGROUND, vFX, m_dwCloakTick);
+	m_dwCloakTick = 0;
+}
+
 void CTachyonObject::ApplyMatrix(CD3DDevice *pDevice)
 {
 	static FLOAT vWORLD[4 * 3 * MAX_PIVOT + 4];
@@ -1293,6 +1325,7 @@ void CTachyonObject::ApplyMatrix(CD3DDevice *pDevice)
 				m_vPosition, 0,
 				pANI->m_pANI->m_fLocalTime,
 				fBlendTime);
+			ApplyCloak( pDevice, pDATA->m_pAni);
 
 			if (m_bUseSHADER)
 			{

@@ -1,10 +1,27 @@
-# Cloak physics: handover
+# Cloak physics
 
 Goal: the cloaks of the characters move like cloth (swing, wind, inertia, no going through the legs).
 Only the cloak. The movement of the characters themselves stays as it is. The engine is not replaced.
 
-Status 2026-12-27: nothing of it is built yet. The facts below were read from the code and measured in
-the game data.
+Status 2026-12-27: steps 1 and 2 are built (`TachyonCloak.cpp`), step 3 is not. Tested in the test program
+with the six character models, not yet in the running game.
+
+## How it works
+
+- `CTachyonObject::ApplyCloak` runs after GetFrameMatrix in both ApplyMatrix functions. `CTCloak` (one per object,
+  made when a cloak is drawn first) finds the chain by the weights of the mesh and the legs by the shape of
+  the skeleton; no bone numbers in the code. Every point is pulled to the animation, with gravity, air, wind, a
+  limit on the bend and on how far it may sink or rise against the animation.
+- The time comes from CalcTick (`m_dwCloakTick`), so it steps once per frame; a repeated ApplyMatrix gets
+  the same result. Steps are 1/60 s at most and end exactly at the picture: a fixed step would stutter.
+- The body is six capsules (thighs, shins, pelvis, back). A push goes along the outer face of the cloth. Where the
+  animation itself is as close, nothing is pushed.
+- Points are relative to the root of the chain: far out in the world a FLOAT is too coarse for speeds.
+- Starts anew after 250 ms without a picture or a jump of 3 m. Fades out from 35 to 40 m.
+- Only inside BeginWorldFX: with the new look off, with D3D9 and in the windows of the user interface the cloak
+  keeps the animation. The wind is `LeafWind`, none in houses. The ground is the terrain only.
+- Not handled: the body of the mount, weapons on the back, one chain means no folds across the width.
+- The constants to tune are at the top of `TachyonCloak.cpp`. About 9 us per cloak and frame.
 
 ## What a cloak is in this game
 
@@ -28,7 +45,7 @@ the game data.
 - One chain means swinging as a whole. Folds across the width need more than the bones (step 3).
 - Models are measured in meters, y is up, the back is +z in the rest pose.
 
-## Where to hook in
+## Where it hooks in
 
 - `CTachyonAnimation::GetFrameMatrix` (TachyonAnimation.cpp) fills `m_pBone[]`; bone *i* is `m_pBone[i + 1]`,
   [0] is the world matrix. The tree is `m_pTREE[]` (`m_bINDEX`, `m_bParentPOS` and `m_bParentROT`, both + 1),
@@ -76,8 +93,10 @@ game data), never in `Game`, and never two at once in the same copy.
   direction, `ACT` which action, `ANIM=1` moves them, `SETTLE` frames before the picture, `TCLIENT_RENDERER=d3d11`,
   `d3d12` or `vulkan`, `TCLIENT_GRAPHICS_INI=<v/ln.ini>`, `PROF=<frames>` ms per frame, `BONES=<n>` skeleton and
   cloak weights.
-- The characters stand still there. For the cloak it needs a way to walk, turn and stop them, and a row
-  of pictures over time.
+- `v/ck.sh <name> <ini>`: characters stand, run, turn, run back and stop, with numbers (cloth in the legs, sudden jumps).
+  `CNT` characters, `CPIC=16` a picture every 16 frames into `v/ck`, `DT` ms per frame, `CACT` action (hex),
+  `CSPD` speed, `SWEEP=1` all actions with teleports, `BENCH=1` time. `strip.py` puts the pictures in a row. `v/cl0.ini`
+  is the same without the physics. `v/bld.sh` builds the engine and the viewer.
 - `v/basan.ps1` and `v/runasan.sh` are the memory check. They need `asan2.ps1` first and a second data copy
   `build/viewer/gb`.
 - `sh.py` compiles the relief shaders. `install.sh <date-time>` keeps the symbols in `build/symbols` and puts both
