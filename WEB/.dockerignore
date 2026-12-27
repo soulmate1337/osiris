@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+script/generated
+public/items.json
+public/atlas.json
+public/meta.json
+public/icons

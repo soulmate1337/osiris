@@ -17,6 +17,14 @@ npm run dev             # http://localhost:5173
 `npm run extract` needs the docker MSSQL container up and the sibling `../Game/` tree.
 The SA password is read from the repo-root `../.env` (`SA_PASSWORD`) — never hardcoded.
 
+## Deployment
+On Easypanel it runs as the app `items` of the project `project_osiris`, built by the `Dockerfile` here (static files on nginx,
+port 80). The image takes the generated game data from `deploy/game-data.tar.gz`. After a new `npm run extract`, pack it again,
+commit it and deploy the app:
+```bash
+tar -czf deploy/game-data.tar.gz -C public items.json atlas.json meta.json icons
+```
+
 ## Stack (pinned)
 Vite **8.1.4** · React **19** · Tailwind **4** (`@tailwindcss/vite`, CSS-first) · TypeScript 5 ·
 Prisma **7** (`prisma-client` generator + `@prisma/adapter-mssql` over `mssql` 12) · `tsx`.
