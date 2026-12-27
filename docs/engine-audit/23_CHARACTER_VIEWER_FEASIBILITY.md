@@ -1,0 +1,15 @@
+# I · Machbarkeit eines eigenständigen Character Viewers
+
+**INFERRED · gut als isolierter Versuch geeignet.** EngineLib enthält Pose, Mesh, Kamera und Loader. Die größte Unsicherheit ist der minimale vollständige Ressourcensatz mit globalen Abhängigkeiten. Keine Implementierung oder Linkprobe in dieser Phase.
+
+## PROPOSED · kleinstes lauffähiges Experiment
+
+1. Separates Offline-Ziel in einem zukünftigen CMake-Zweig. Aus `E/CMakeLists.txt:49–104` EngineLib, TRenderBGFX, TCML, SDL3-static, tclient_options, tclient_dxsdk, zlib, bgfx/bimg_decode/bx übernehmen. `C/CMakeLists.txt:293–308` als Linkreferenz. TComp für herangezogene Fensterteile prüfen. Kein CTClientApp, Account, Map, Spielnetz, Datenbank oder Produktionsdeployment. Nur autorisierte Kopie eines Testsets in eigenem Arbeitsordner.
+2. `E/TWindow.cpp:121,297` CTWindow::InitPlatform und Create, `E/D3DDevice.cpp:409` CD3DDevice::InitDevices. `E/TachyonWnd.cpp:122–164` als Reihenfolge für Gerät, CD3DLight::SetDevice, Material, globale Mesh-Puffer und CTachyonRes::m_pDEVICE nutzen. Unbenötigte Medien und UI nur nach Prüfung der Nullpfade weglassen. `E/D3DCamera.cpp:82,131` InitCamera und SetPosition für Orbit um Meshzentrum.
+3. Ein Objekt mit einem Mesh, einer Skin, zugehörigen Bindematrizen und einem Clip samt allen transitiven Referenzen. `E/TachyonRes.h:47–69` erlaubt LoadTEX, LoadANI, LoadMESH, LoadOBJ, bei Bedarf LoadSFX, danach Complate. Alternativ vollständige kleine Gruppe mit Init. `E/TachyonRes.cpp:98–139,299–303` RenderBACK darf kein uninitialisiertes App-Fenster benutzen. `E/TachyonWnd.cpp:273–287` lädt zusätzlich UI, deshalb den Ressourcenmanager direkt verwenden. Bei fehlender ID vor dem ersten Draw abbrechen.
+4. `E/TachyonRes.cpp:673` GetOBJ → `E/TachyonObject.cpp:461–480` InitOBJ mit Objektzeiger. LockOBJ ist enthalten. Kein zweiter Lock. SetCloth:810, ResetOBJPart:865, SetAction:648. Zuerst Bindepose, dann CalcTick:1064 in definierten Deltas. Beim Zurückspringen Pose aus Reset vorwärts rekonstruieren, Sound, Meldungen und SFX unterdrücken. Ein einfacher Orbit, Zeitwahl und Pivotachsen genügen.
+5. `C/TClientWnd.cpp:953–975` BeginScene, `E/TachyonMesh.cpp:75–81` BeginGlobalDraw, `E/TachyonObject.cpp:1675` Render, EndGlobalDraw, EndScene, Present. Objekt mit Release:192 vor dem Ressourcensatz abbauen, globale Puffer und Gerät nach `E/TachyonWnd.cpp:92–110` freigeben. Fehler und Geräte-Reset mit demselben Abbau testen.
+
+**Abnahme** · Prozess startet ohne Services. Gleiches Testset liefert bei Start, Mitte und Schleifenwechsel reproduzierbare Pivot- und Vertexproben. Prüfung einer fehlenden Textur, ungültigen ID, leeren Aktion und 100 Objektwechseln. Keine wachsenden Live-Handles nach Aufwärmen und Freigabe. Kein Zugriff zum Schreiben auf Game. Wenn der Link zu viele Spielmodule anzieht, zuerst Bindepose mit einem geprüften Engine-Mesh demonstrieren und die fehlenden globalen Initialisierungen einzeln nachweisen. Aufwand und Abbruch in [17 · Charakterfahrplan](17_CHARACTER_MODERNIZATION_ROADMAP.md).
+
+[Übersicht und Pfadschlüssel](README.md)

@@ -58,6 +58,7 @@ public:
 
 	static FLOAT GetObjDETAILOption();
 	static FLOAT GetOBJRangeOption();
+	static FLOAT GetViewDistance();
 
 	static CString ToTimeString(DWORD dwTick);
 	static CString ToTimeOneString(DWORD dwTick);
@@ -85,6 +86,7 @@ public:
 	static LPTEXTURESET m_pTGROUNDTEX;							// Ground select texture
 	static CT3DVertex m_vTRECTVB;								// Common rect vertex buffer
 	static TOPTION m_vTOPTION;									// Advenced game option
+	static FLOAT m_fFogOPTION;									// config.ini FogAmount: 0 no fog, 0.5 it ends where the view does, 1 as in the original
 	static BYTE m_bTOPTIONLEVEL;								// Advenced game option level
 	static BYTE m_bGroupMonNames;								// config.ini GroupMonNames: merge same-name monster labels
 	static FLOAT m_fGroupMonNamesNear;							// config.ini GroupMonNamesNear: closer than this (units) = always own label
@@ -1485,6 +1487,10 @@ public:
 	void RenderFLASH();
 	void RenderARROW();
 	void RenderBSP();
+
+	// The world effects (TPostFX.h).
+	void BeginWorldFX();
+	void RenderShadowOBJ();
 
 	BYTE RotateCamera( CPoint &point, CPoint &pt, BYTE bMOVE );
 	BYTE RotateCharacter( CPoint &pt, CPoint &point, BYTE bMOVE );

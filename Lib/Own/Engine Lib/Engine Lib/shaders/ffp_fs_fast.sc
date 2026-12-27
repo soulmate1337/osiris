@@ -1,4 +1,4 @@
-$input v_color0, v_color1, v_texcoord0, v_texcoord1, v_fog
+$input v_color0, v_color1, v_texcoord0, v_texcoord1, v_fog, v_world, v_normal
 
 // The common case of ffp_fs.sc, without its branches: stage 0 only, a SELECTARG or
 // MODULATE of the diffuse color, the texture and the texture factor, for the color and
@@ -16,10 +16,18 @@ uniform vec4 u_tFast[4];
 // specular enable, [2] fog color, fog enable, [4] LOD bias per stage.
 uniform vec4 u_tPS[9];
 
+#if RELIEF
+#include "ffp_relief.sh"
+#endif
+
 void main()
 {
 	vec4 vDiffuse = v_color0;
+#if RELIEF
+	vec4 vTexture = reliefTexture( v_texcoord0.xy, v_world, v_normal, u_tPS[4].x);
+#else
 	vec4 vTexture = texture2DBias( s_tex0, v_texcoord0.xy, u_tPS[4].x);
+#endif
 	vec4 vFactor = u_tPS[0];
 
 	vec4 c1 = vDiffuse * u_tFast[0].x + vTexture * u_tFast[0].y + vFactor * u_tFast[0].z + u_tFast[0].w;

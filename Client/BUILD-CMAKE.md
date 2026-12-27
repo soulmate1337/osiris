@@ -62,7 +62,7 @@ the Linux/macOS port, so keep this preset building. What it requires from the co
 
 ## Notes
 
-- 32-bit only for now; configuring for x64 stops with an error.
+- 64-bit: `build.ps1 -Preset msvc-x64`. The 32-bit build stays the default.
 - The old DirectX SDK include folder must come after the Windows SDK one (its dxgi headers are
   older). `cmake/TClientCommon.cmake` handles that for both generators.
 - Do not add `/Gy-`: `/O2` implies `/Gy`, which `/OPT:REF` needs to drop unused functions

@@ -1,12 +1,70 @@
 #include "Stdafx.h"
 #include "TSystemSettingFrame.h"
 #include "TClientGame.h"
+#include "TSettingFrame.h"
 #include "TClient.h"
+
+// A piece of a picture that others draw as a whole. TComponent::SetSrcRect would move the
+// corners of the shared picture, and the whole one would then be drawn in the wrong place.
+// Here the viewport cuts the piece out and the picture itself is left alone.
+class CTPicturePiece : public TComponent
+{
+public:
+	CRect m_rcPIECE;
+
+	CTPicturePiece( TComponent *pParent, FRAMEDESC_SHAREDPTR pDesc, CRect rcPIECE)
+		: TComponent( pParent, pDesc, false), m_rcPIECE(rcPIECE)
+	{
+	}
+
+	virtual HRESULT Render( DWORD dwTickCount)
+	{
+		CD3DImage *pIMG = m_pEnable ? m_pEnable->GetImage() : NULL;
+		if( !m_bVisible || !pIMG || !CTachyonRes::m_pDEVICE )
+			return S_OK;
+
+		LPTRENDERDEVICE pDevice = CTachyonRes::m_pDEVICE->m_pDevice;
+		D3DVIEWPORT9 vVIEW;
+		D3DVIEWPORT9 vPIECE;
+		CPoint pt( m_rc.left, m_rc.top);
+
+		ComponentToScreen(&pt);
+		pDevice->GetViewport(&vVIEW);
+
+		CRect rcVIEW( CPoint( vVIEW.X, vVIEW.Y), CSize( vVIEW.Width, vVIEW.Height));
+		CRect rc;
+		if(!rc.IntersectRect( &rcVIEW, CRect(m_rcPIECE + pt)))
+			return S_OK;
+
+		vPIECE = vVIEW;
+		vPIECE.X = rc.left;
+		vPIECE.Y = rc.top;
+		vPIECE.Width = rc.Width();
+		vPIECE.Height = rc.Height();
+
+		DWORD dwScreenX = CD3DImage::m_dwScreenX;
+		DWORD dwScreenY = CD3DImage::m_dwScreenY;
+		CD3DImage::m_dwScreenX = vPIECE.Width;
+		CD3DImage::m_dwScreenY = vPIECE.Height;
+		pDevice->SetViewport(&vPIECE);
+
+		pIMG->SetScaleX(1.0f);
+		pIMG->SetScaleY(1.0f);
+		pIMG->Render( pDevice, m_pEnable->GetColor(), pt.x - rc.left, pt.y - rc.top, NULL);
+
+		pDevice->SetViewport(&vVIEW);
+		CD3DImage::m_dwScreenX = dwScreenX;
+		CD3DImage::m_dwScreenY = dwScreenY;
+
+		return S_OK;
+	}
+};
 
 // ===============================================================================
 CTSystemSettingFrame::CTSystemSettingFrame(TComponent *pParent, FRAMEDESC_SHAREDPTR pDesc, CD3DDevice *pDevice)
 	: ITInnerFrame(pParent, pDesc, TSETTING_FRAME_SYSTEM), m_pDevice(pDevice)
 {
+	static_cast<CTSettingFrame*>(pParent)->m_pSYSTEM = this;
 	static const DWORD dwTSYSCHECK[TSYSTEM_CHECK_COUNT] = {
 		ID_CTRLINST_WINDOW_MODE,
 		ID_CTRLINST_MAP_SHADOW,
@@ -90,6 +148,26 @@ CTSystemSettingFrame::CTSystemSettingFrame(TComponent *pParent, FRAMEDESC_SHARED
 
 	m_pTRANGESLIDE = (TScroll *) FindKid(ID_CTRLINST_OBJ_RANGE);
 	m_pTRANGESLIDE->SetScrollType(FALSE);
+	m_pTRANGETEXT = FindKid(ID_CTRLINST_TXT_9);
+
+	// The fog: beside the button in the foot of the settings. The groove of the sliders is part
+	// of this frame's picture, a piece of it is shown there.
+	TComponent *pGROOVE = new CTPicturePiece( pParent, pDesc, CRect( 142, 217, 252, 224));
+	pGROOVE->m_id = GetUniqueID();
+	pGROOVE->m_bNoHIT = TRUE;
+	pGROOVE->MoveComponent(CPoint( 78 - 142, 411 - 217));
+	pParent->AddKid(pGROOVE);
+
+	m_pTFOGTEXT = new TComponent( pParent, m_pTRANGETEXT->m_pDESC);
+	m_pTFOGTEXT->m_id = GetUniqueID();
+	m_pTFOGTEXT->SetComponentRect(CRect( 13, 406, 75, 422));
+	pParent->AddKid(m_pTFOGTEXT);
+
+	m_pTFOGSLIDE = new TScroll( pParent, m_pTRANGESLIDE->m_pDESC);
+	m_pTFOGSLIDE->m_id = GetUniqueID();
+	m_pTFOGSLIDE->SetComponentRect(CRect( 77, 410, 189, 419));
+	m_pTFOGSLIDE->SetScrollType(FALSE);
+	pParent->AddKid(m_pTFOGSLIDE);
 
 	for(auto i=0; i<TSOUND_OPTION_COUNT; i++)
 	{
@@ -124,11 +202,39 @@ void CTSystemSettingFrame::UpdateUI( CD3DDevice *pDevice)
 	for(auto i=0; i<TSYSTEM_CHECK_COUNT; i++)
 		m_pTSYSCHECK[i]->Select((*m_pTSYSCHECKOPTION[i]) ? TRUE : FALSE);
 	m_pTRANGESLIDE->SetScrollPos( 100, INT(((*m_pTRANGEOPTION) - TMIN_RANGEOPTION) * 100.0f / (TMAX_RANGEOPTION - TMIN_RANGEOPTION)));
+	m_pTFOGSLIDE->SetScrollPos( 100, INT(CTClientGame::m_fFogOPTION * 100.0f + 0.5f));
+	UpdateRangeTEXT();
 
 	for(auto i=0; i<TSOUND_OPTION_COUNT; i++)
 	{
 		m_pTSNDSLIDE[i]->SetScrollPos( VOLUME_MAX, (*m_pTSNDVOLUME[i]));
 		m_pTSNDCHECK[i]->Select((*m_pTSNDENABLE[i]) ? TRUE : FALSE);
+	}
+}
+// -------------------------------------------------------------------------------
+void CTSystemSettingFrame::UpdateRangeTEXT()
+{
+	CString strTEXT;
+
+	strTEXT.Format( _T("View %d m"), max( 75, INT(CTClientGame::GetViewDistance() + 0.5f)));
+	if( m_pTRANGETEXT->m_strText != strTEXT )
+		m_pTRANGETEXT->m_strText = strTEXT;
+
+	strTEXT.Format( _T("Fog %d%%"), INT(CTClientGame::m_fFogOPTION * 100.0f + 0.5f));
+	if( m_pTFOGTEXT->m_strText != strTEXT )
+		m_pTFOGTEXT->m_strText = strTEXT;
+}
+// -------------------------------------------------------------------------------
+void CTSystemSettingFrame::ApplyFOG()
+{
+	if(m_pTFOGSLIDE->IsVisible())
+	{
+		int nRange;
+		int nPos;
+
+		m_pTFOGSLIDE->GetScrollPos( nRange, nPos);
+		CTClientGame::m_fFogOPTION = FLOAT(nPos) / FLOAT(nRange);
+		UpdateRangeTEXT();
 	}
 }
 // ===============================================================================
@@ -204,6 +310,8 @@ void CTSystemSettingFrame::OnMouseMove( UINT nFlags, CPoint pt)
 
 		m_pTRANGESLIDE->GetScrollPos( nRange, nPos);
 		(*m_pTRANGEOPTION) = TMIN_RANGEOPTION + (TMAX_RANGEOPTION - TMIN_RANGEOPTION) * FLOAT(nPos) / FLOAT(nRange);
+
+		UpdateRangeTEXT();
 
 		for( BYTE i=0; i<TSOUND_OPTION_COUNT; i++)
 		{

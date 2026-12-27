@@ -43,7 +43,7 @@ function(_compile _type _source _defines _name)
 
         execute_process(
             COMMAND "${SHADERC}" -f "${_source}" -o "${_bin}" --type ${_type}
-                --platform ${_platform} -p ${_profile} -i "${_bgfx_src}"
+                --platform ${_platform} -p ${_profile} -i "${_bgfx_src}" -i "${_dir}"
                 --varyingdef "${_dir}/varying.def.sc" --define "${_defines}" -O 3
             RESULT_VARIABLE _result
             OUTPUT_VARIABLE _log
@@ -102,7 +102,7 @@ foreach(_pos RANGE 0 2)
                 endif()
 
                 set(_source "${_work}/${_name}.sc")
-                file(WRITE "${_source}" "$input ${_inputs}\n$output v_color0, v_color1, v_texcoord0, v_texcoord1, v_fog\n\n${_vs_body}")
+                file(WRITE "${_source}" "$input ${_inputs}\n$output v_color0, v_color1, v_texcoord0, v_texcoord1, v_fog, v_world, v_normal\n\n${_vs_body}")
                 _compile(vertex "${_source}" "POS_XYZ=${_xyz};POS_RHW=${_rhw};POS_B4=${_b4};HAS_NORMAL=${_normal};HAS_COLOR=${_color};TEXCOUNT=${_tex}" ${_name})
                 string(APPEND _table "\t{ ${_key}, g_${_name}_dx11, sizeof(g_${_name}_dx11), g_${_name}_spirv, sizeof(g_${_name}_spirv), g_${_name}_glsl, sizeof(g_${_name}_glsl) },\n")
             endforeach()
@@ -110,8 +110,12 @@ foreach(_pos RANGE 0 2)
     endforeach()
 endforeach()
 
-_compile(fragment "${_dir}/ffp_fs.sc" "NONE=0" ffp_fs)
-_compile(fragment "${_dir}/ffp_fs_fast.sc" "NONE=0" ffp_fs_fast)
+_compile(fragment "${_dir}/ffp_fs.sc" "RELIEF=0" ffp_fs)
+_compile(fragment "${_dir}/ffp_fs_fast.sc" "RELIEF=0" ffp_fs_fast)
+
+# With the relief of the world effects (ffp_relief.sh).
+_compile(fragment "${_dir}/ffp_fs.sc" "RELIEF=1" ffp_fs_relief)
+_compile(fragment "${_dir}/ffp_fs_fast.sc" "RELIEF=1" ffp_fs_fast_relief)
 
 string(APPEND _out "struct TFFPSHADER\n{\n\tunsigned int m_dwKey;\n\tconst unsigned char *m_pDX11;\n\tunsigned int m_nDX11;\n\tconst unsigned char *m_pSPIRV;\n\tunsigned int m_nSPIRV;\n\tconst unsigned char *m_pGLSL;\n\tunsigned int m_nGLSL;\n};\n\n")
 string(APPEND _out "// Vertex shaders by key: position (0 XYZ, 1 XYZRHW, 2 XYZB4) | normal << 2 | diffuse << 3 | texture sets << 4.\n")
@@ -119,6 +123,12 @@ string(APPEND _out "static const TFFPSHADER g_vFFPVS[] = {\n${_table}};\n\n")
 string(APPEND _out "static const TFFPSHADER g_vFFPFS = { 0, g_ffp_fs_dx11, sizeof(g_ffp_fs_dx11), g_ffp_fs_spirv, sizeof(g_ffp_fs_spirv), g_ffp_fs_glsl, sizeof(g_ffp_fs_glsl) };\n")
 string(APPEND _out "// Stage 0 only, select or modulate (ffp_fs_fast.sc).\n")
 string(APPEND _out "static const TFFPSHADER g_vFFPFSFAST = { 0, g_ffp_fs_fast_dx11, sizeof(g_ffp_fs_fast_dx11), g_ffp_fs_fast_spirv, sizeof(g_ffp_fs_fast_spirv), g_ffp_fs_fast_glsl, sizeof(g_ffp_fs_fast_glsl) };\n")
+string(APPEND _out "// The same two with the relief of the world effects (ffp_relief.sh).\n")
+foreach(_name RELIEF FAST_RELIEF)
+    string(TOLOWER "ffp_fs_${_name}" _lower)
+    string(REPLACE "_" "" _upper "${_name}")
+    string(APPEND _out "static const TFFPSHADER g_vFFPFS${_upper} = { 0, g_${_lower}_dx11, sizeof(g_${_lower}_dx11), g_${_lower}_spirv, sizeof(g_${_lower}_spirv), g_${_lower}_glsl, sizeof(g_${_lower}_glsl) };\n")
+endforeach()
 
 file(WRITE "${_header}" "${_out}")
 message(STATUS "Wrote ${_header}")

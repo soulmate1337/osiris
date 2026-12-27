@@ -1,5 +1,6 @@
 ﻿#include "StdAfx.h"
 #include "TClientGame.h"
+#include "TClientWnd.h"
 #include "Resource.h"
 #include "TClientChar.h"
 #define ID_CTRLINST_WORLD_OB			(0x00000C7A)
@@ -318,17 +319,21 @@ void CTWorldmapDlg::OnLButtonDown( UINT nFlags, CPoint pt)
 	{
 		if(m_bTALLWORLDMODE)
 			m_pTLASTWBTN = GetHitWorldButton(pt);
-#ifdef TEST_MODE
-		else if( nFlags & MK_CONTROL && m_pHost )
+		else if( ((nFlags & MK_CONTROL) || GetKeyState(VK_CONTROL) < 0) && m_pHost && m_pTMAP && m_pTMAP->m_pMAP )
 		{
+			// An operator moves there; the server ignores it from anyone else. Below the ground
+			// the character is lifted onto it, so 0 will do where the ground is not loaded.
 			D3DXVECTOR2 vTARGET = GetPositionInverse( pt, 1, 1);
+			FLOAT fHeight = m_pTMAP->m_pMAP->GetHeight( vTARGET.x, 0.0f, vTARGET.y);
 
-			m_pHost->m_vWorld._41 += vTARGET.x - m_pHost->GetPositionX();
-			m_pHost->m_vWorld._43 += vTARGET.y - m_pHost->GetPositionZ();
-			m_pHost->SetPositionX(vTARGET.x);
-			m_pHost->SetPositionZ(vTARGET.y);
+			if( pGame->GetSession() )
+				pGame->GetSession()->SendCS_CMMOVE_REQ(
+					pGame->GetMainWnd()->m_bChannel,
+					m_pTMAP->m_wMapID,
+					vTARGET.x,
+					fHeight > TMIN_HEIGHT ? fHeight : 0.0f,
+					vTARGET.y);
 		}
-#endif
 		else if( m_pHost && m_pTMAP && m_pTMAP->m_pMAP )
 		{
 			D3DXVECTOR2 vTARGET = GetPositionInverse( pt, 1, 1);

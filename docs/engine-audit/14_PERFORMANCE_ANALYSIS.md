@@ -1,0 +1,33 @@
+# L · Performance und Speicher
+
+**Keine gemessenen FPS, Framezeiten oder Kapazitätsgrenzen.** Die Reihenfolge unten priorisiert Messbedarf nach Auswirkung und Belegstärke. R = `E/TRenderBGFX.cpp`.
+
+## VERIFIED · Was die Anzeige tatsächlich misst
+
+R:2094–2124 und 3993–4098 zeigen aktuelle Drawzahlen neben vorher berechneten Textzeilen. UpdatePerf misst Abstände zwischen Zeitpunkten hinter bgfx::frame. Die Spalte bgfx umfasst auch GL-Kontextwechsel, „game“ ist der Rest einschließlich Wartezeiten und nachgelagerter Freigaben. `Client/CMakeLists.txt:26` und `B/src/bgfx.cpp:2905–2924` legen für diesen Build die Renderarbeit in den Aufrufer. Der erste Present setzt nur den Zeitursprung. Zähler wie m_vVIEWDRAW können schon gefüllt sein. Ladebilder haben einen eigenen Present-Pfad. Keine Interpretation als reine Simulationszeit.
+
+**Priorität 1** · R:4007–4008 addiert GPU-Zeit nur bei positiver Frequenz und positivem Intervall, R:4036–4041 teilt durch alle Frameintervalle. `B/include/bgfx/bgfx.h:1105–1107,1133–1148` benennt eine eigene gpuFrameNum für Stats und ViewStats. `B/src/renderer_d3d11.cpp:6319–6377,7792–7801` liest asynchron und übernimmt das letzte Ergebnis. Weitere Zuweisungen in `B/src/renderer_d3d12.cpp:10413`, `B/src/renderer_vk.cpp:11521` und `B/src/renderer_gl.cpp:10031`. Ungültige Samples können den Mittelwert drücken, wiederholte Resultate die Gewichtung verzerren. Das Ausmaß ist UNKNOWN. Zuerst gültige neue globale Ergebnisse zählen, fehlende Werte kenntlich machen, [25 · Erster Implementierungsauftrag](25_FIRST_IMPLEMENTATION_PROMPT.md). View-Mittel pro Aktivierung und Beitrag pro Frame sind verschiedene Größen.
+
+`E/TPerfLap.h:7–9,26–96` nutzt einen statischen Speicher mit 48 Laps/Zonen und acht Countern. Überlauf liefert -1. Zonen *draws und *skeleton überlappen die Abschnittszeiten. Nicht summieren. `E/TachyonAnimation.cpp:714–717`, `E/TachyonObject.cpp:1677` und `C/TClientObjBase.cpp:6384–6385` belegen bereits sechs Zählerstellen. R:2125–2161,3932–3977 Testbits 1 Scissor, 2 Anisotropie aus, 4 B4 aus, 8 Blend aus verändern das Bild. In Referenzläufen Testwert 0, Highlight und Dump inaktiv.
+
+## INFERRED · Lastpfade und bereits vorhandene Gegenmaßnahmen
+
+Priorität und Beleg|Wachstum und vorhandene Optimierung|Nächste Messung und Entscheidung
+---|---|---
+1 · `C/TClientGame.cpp:1562–1570,2605–2795`, `E/TachyonObject.cpp:2058`|Listen, Teile, rekursive Ausrüstung, Alpha-Vorpass und Hauptfigur je Aufruf. Sequential erhält Reihenfolge.|Draws je Objekt, Pass, Material, Programm, Textur und Z-Status. Erst zusammenhängende opake Bereiche sortieren, starre Teile gleicher Bindung zusammenführen.
+1 · R:3121–3150,3428–3478,3932–3985|Layout-/Programmcaches und Dirty-Vergleiche existieren. Zwei GetHandle-Abfragen pro belegter Stage möglich. m_nWorldCount kann den höchsten gesetzten Index bis ResetStates behalten (2351,3223).|Cachetreffer, Programmerstellung, tatsächliche Palettenlänge und hochgeladene Bytes messen. Nicht zwei Uploads unterstellen. Kein Ersatz des schon vorhandenen GPU-Skinnings.
+1 · `C/TClientGame.cpp:4638–4705,7805`, `E/TachyonAnimation.cpp:694–717,905–1095`|Spieler-/Monsterticks und Pose pro sichtbarer Figur, sortierte Keysuche und Präfixsummen vorhanden. CPU-Skinning beim Picking `E/TachyonObject.cpp:2448–2473`.|Ticks, ApplyMatrix, Bones, Pass und HitTest-Allokationen pro ID. Erst identische sichtbare Posen wiederverwenden, Fern-LOD und Sharing nur bei Markerparität.
+1 · `E/TachyonSFX.cpp:842–930,1008–1015,1290–1329`|new/delete und wiederholtes erase, Emission im Draw, Alpha-Overdraw. LOD vorhanden.|Allokationen, Verschiebungen, Fragmentzeit und sichtbare Fläche bei festen Bursts. Erst stabile Kompaktierung, Budget nach [12 · Partikel und Effekte](12_PARTICLES_AND_EFFECTS.md).
+1 · `E/TachyonHUGEMAP.cpp:2406`, `E/TachyonRes.cpp:368,724`|Prefetch, 3×3-Fenster und Objektqueue helfen. Ganze Units, alle Cloth-/Aktionsreferenzen und synchrone Erstzugriffe bleiben.|I/O- und Lock-Spitzen je Unit, Dateiseeks, Dekompression, Upload. Generationengeprüfte Ladeaufträge und Mindest-Mips vor höherer Sichtweite.
+2 · `E/D3DFont.cpp:121–204,310,326`, `Client/CMakeLists.txt:28–29`|Text-/Formatwiederverwendung je Objekt, viele Teiltexturen und Puffer, erhöhtes Texturlimit 16.384.|Live-Handles, unterschiedliche Strings, Erzeugungsrate und Texel pro Label. Atlas erst nach Messung von Textwechsel und Umrandungen.
+2 · R:455–568,1309–1521,2543–2552,3371–3425|CPU-Spiegel, GPU-Handles je Layout, zusammengefasste Änderungen, dynamische und transiente Wege. Fan-Indizes fehlen im lokalen Transient-Zähler.|Private Bytes, Commit, größte freie x86-Region, Heap-Stacks, Duplikate je Inhalt und Layout. Gegen B/include/bgfx/bgfx.h:1159–1163 transientVbUsed, transientIbUsed, rtMemoryUsed und geschätztes textureMemoryUsed prüfen.
+2 · R:397–445,820–822,2118,2788|Freigabemutex auch bei destroy, Readback-Wartegrenze 3.000 ms. Keine Frequenz belegt.|Queue-Länge, Mutex-Haltedauer, Readback-Anlass und p99 separat. Keine synchronen Readbacks für Routinezähler.
+2 · `C/TClient.cpp:1289–1292,1306–1309,1324`, `E/TachyonSession.cpp:56–83`|Frontentfernung, temporärer Socket-Snapshot, m_cs über MainProc. Sleep ist dort auskommentiert.|Wartezeit, inaktiver CPU-Verbrauch, Allokationen und Sampling-Stacks vor Umbau. Virtuelle Dispatchkosten unbewiesen.
+2 · `Servers/TMapSvr.Net/TMap.Server/Net/ClientConnection.cs:23,80–101,121` und MapWorker.cs:109–170|Kopien für Sender, Fanout, unbeschränkte Queues und serieller Empfänger können Verzögerungen erzeugen.|Netzankunft, Warteschlangendauer und Timerdrift getrennt von Renderlatenz erfassen.
+3 · `E/TRenderBGFX.cpp:3306,3977`, `B/src/bgfx.cpp:1561–1574`|Wrapper-Skips und intern verworfene Draws haben unterschiedliche Ursachen.|Eingereichte, verworfene und tatsächlich gezeichnete Primitive je Szenenklasse vergleichen.
+
+## PROPOSED · Entscheidung nach Messung
+
+CPU-lastige große Gruppen zuerst durch Sichtlisten, Materialgruppen, Instancing identischer Geometrie, Animations- und Physik-LOD entlasten. Bei GPU-Füllratenlimit stattdessen Overdraw und Auflösung teurer Nebenpässe reduzieren. Gegen blockierende Kartenfahrt getrennte I/O- und Uploadbudgets. Räumliche Indizes nur erweitern, wenn Kandidatenzahlen trotz BSP, Sektor und Entfernung dominieren. Jobs erst mit lokalem Scratch, unveränderlichen Clips und expliziter Übergabe an den Gerätekontext. GPU-gesteuerte Sichtlisten benötigen Instanzdaten, indirekte Draws, Caps und einen CPU-Rückfall. Kein Nachweis, dass diese Komplexität schon gerechtfertigt ist. Messprotokoll in [21 · Benchmarkplan](21_BENCHMARK_PLAN.md).
+
+[Übersicht und Pfadschlüssel](README.md)

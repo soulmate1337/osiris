@@ -129,6 +129,7 @@ LPTEXTURESET CTClientGame::m_pTSOULMATE = NULL;
 
 LPTEXTURESET CTClientGame::m_vTNPCICON[TNPCICON_COUNT];
 TOPTION CTClientGame::m_vTOPTION;
+FLOAT CTClientGame::m_fFogOPTION = 0.5f;
 
 BOOL CTClientGame::m_bNeedCharDetInfoInit = TRUE;
 BYTE CTClientGame::m_bSendedCS_CASHITEMPUTIN_REQ = FALSE;
@@ -1491,6 +1492,8 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 		BeginGHOSTScene();
 	TPERF_LAP("ui ticks");
 
+	BeginWorldFX();
+
 	m_pDevice->m_pDevice->SetRenderState( D3DRS_AMBIENT, 0xFFFFFFFF);
 	DisableLIGHT();
 	ResetSCENEConstant();
@@ -1538,9 +1541,13 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 
 
 
+	m_pDevice->m_pDevice->SetShadowCast(TSHADOWCAST_DRAW);
 	RenderBSP();
 	DisableLIGHT();
 	TPERF_LAP("bsp");
+
+	// The terrain only receives shadows: its hills are lit in its textures.
+	m_pDevice->m_pDevice->SetShadowCast(TSHADOWCAST_NONE);
 
 	if( bIsEXTVisible)
 		m_vMAP.Render(m_pDevice);
@@ -1548,6 +1555,7 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 
 	CTDynamicBillboard::ClearBUF();
 	SetAmbient(0,0,0);
+	m_pDevice->m_pDevice->SetShadowCast(TSHADOWCAST_DRAW);
 
 	for( int i=0; i<INT(m_vMAP.m_vDRAWBSP.size()); i++)
 		if(!m_vMAP.m_vDRAWBSP[i]->m_vTDRAW.empty())
@@ -1569,6 +1577,9 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 
 	RenderTOBJ( &m_vMAP.m_vTDRAW, dwTickCount, m_bDrawGROUND);
 	TPERF_LAP("objects");
+	RenderShadowOBJ();
+	m_pDevice->m_pDevice->ShadeWorldFX();
+	TPERF_LAP("world fx");
 	CTDynamicBillboard::UpdateBUF(
 		m_pDevice,
 		m_pCamera);
@@ -1595,6 +1606,7 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 	m_vMAP.RenderLAVA(
 		m_pDevice,
 		m_pCamera);
+	m_pDevice->m_pDevice->MistWorldFX();
 
 	RenderTSLASH();
 	CTachyonMesh::EndGlobalDraw(m_pDevice->m_pDevice);
@@ -1605,6 +1617,7 @@ HRESULT CTClientGame::Render( DWORD dwTickCount)
 		m_pCamera,
 		CTClientObjBase::GetCullDIST() / 2.0f);
 	TPERF_LAP("sfx render");
+	m_pDevice->m_pDevice->EndWorldFX();
 
 	m_pDevice->m_pDevice->SetRenderState( D3DRS_FOGENABLE, FALSE);
 
@@ -1836,6 +1849,35 @@ void CTClientGame::ResetTFOG( BYTE bWATER)
 			vTFOG.m_fDENSITY = max( vTFOG.m_fDENSITY, pTFOG->m_pTGLOBAL->m_fDENSITY);
 			vTFOG.m_fSTART = min( vTFOG.m_fSTART, pTFOG->m_pTGLOBAL->m_fSTART);
 			vTFOG.m_fEND = min( vTFOG.m_fEND, pTFOG->m_pTGLOBAL->m_fEND);
+		}
+	}
+
+	else if( !m_vMAP.m_dwHouseID && m_vMAP.m_dwBspID == NODEID_NULL && vTFOG.m_bType == D3DFOG_LINEAR && vTFOG.m_fEND > 1.0f )
+	{
+		// The fog setting. In the middle the fog ends where the view does, above that it comes
+		// closer until it is the one of the original, below it thins out to nothing.
+		FLOAT fVIEW = max( vTFOG.m_fEND, CTClientObjBase::m_fViewDIST);
+
+		// Places that lie in thick fog on purpose keep more of it.
+		FLOAT fTHIN = min( 1.0f, max( 0.0f, (vTFOG.m_fEND - 20.0f) / 40.0f));
+		FLOAT fEND = vTFOG.m_fEND + (fVIEW - vTFOG.m_fEND) * fTHIN * fTHIN * (3.0f - 2.0f * fTHIN);
+
+		if( m_fFogOPTION < 0.5f )
+		{
+			vTFOG.m_fSTART *= fEND / vTFOG.m_fEND;
+			vTFOG.m_fEND = vTFOG.m_fSTART + (fEND - vTFOG.m_fSTART) / max( 2.0f * m_fFogOPTION, 0.001f);
+
+			if( m_fFogOPTION < 0.01f )
+			{
+				vTFOG.m_fSTART = 100000.0f;
+				vTFOG.m_fEND = 200000.0f;
+			}
+		}
+		else
+		{
+			fEND += (vTFOG.m_fEND - fEND) * (2.0f * m_fFogOPTION - 1.0f);
+			vTFOG.m_fSTART *= fEND / vTFOG.m_fEND;
+			vTFOG.m_fEND = fEND;
 		}
 	}
 
@@ -2493,7 +2535,7 @@ void CTClientGame::RenderTSILHOUETTE()
 	CTClientCAM vTCAM;
 	vTCAM.InitCamera(
 		m_pDevice->m_pDevice,
-		TNOCULL_FACTOR * GetOBJRangeOption() * CTClientObjBase::m_fCamDist,
+		max( TNOCULL_FACTOR * GetOBJRangeOption() * CTClientObjBase::m_fCamDist, CTClientObjBase::m_fViewDIST),
 		(FLOAT) m_vMAP.m_pMAP->m_nTileLength * m_vMAP.m_pMAP->m_nUnitLength,
 		m_pCamera->m_fFOV,
 		INT(m_pCamera->m_fWidth),
@@ -2561,6 +2603,71 @@ void CTClientGame::RenderBSP()
 
 				m_vMAP.m_vDRAWBSP[i]->Render();
 			}
+}
+
+// The world effects (TPostFX.h). Not while the picture fades into or out of the ghost world,
+// which draws into a texture.
+void CTClientGame::BeginWorldFX()
+{
+	BOOL bSunShadow = FALSE;
+
+	if(!CheckGHOSTScene())
+	{
+		TWORLDFX vWORLD;
+		FLOAT fMax = -1.0f;
+
+		vWORLD.m_vVIEW = m_pCamera->m_matView;
+		vWORLD.m_vPROJ = m_pCamera->m_matProjection;
+		vWORLD.m_vFOCUS = m_pCamera->m_vTarget;
+		vWORLD.m_vSUN = D3DXVECTOR3( 0.0f, 0.0f, 0.0f);
+		vWORLD.m_bSun = !m_vMAP.m_dwHouseID && m_vMAP.m_dwBspID == NODEID_NULL;
+
+		vWORLD.m_bTown = m_pMainChar && m_pMainChar->m_pTREGION && m_pMainChar->m_pTREGION->m_bInfo == TREGIONINFO_PEACE;
+
+		vWORLD.m_fFog = 2.0f * m_fFogOPTION;
+
+		// The land of Ardir is a desert: the wind carries sand. Less in the Forest of Confusion.
+		vWORLD.m_fSand = 0.0f;
+		if( m_pMainChar && m_pMainChar->m_pTREGION && (m_pMainChar->m_pTREGION->m_dwID & 0xFFFFFF00) == 0x3100 )
+			vWORLD.m_fSand = m_pMainChar->m_pTREGION->m_dwID == 0x3106 ? 0.5f : 1.0f;
+
+		// The sun is the brightest light from above.
+		for( int i=0; i<TLIGHT_COUNT; i++)
+		{
+			const D3DLIGHT9& vLIGHT = m_vLIGHT[i].m_Light;
+			FLOAT fPower = vLIGHT.Diffuse.r + vLIGHT.Diffuse.g + vLIGHT.Diffuse.b;
+
+			if( vLIGHT.Direction.y < 0.0f && fPower > fMax )
+			{
+				vWORLD.m_vSUN = D3DXVECTOR3( vLIGHT.Direction.x, vLIGHT.Direction.y, vLIGHT.Direction.z);
+				fMax = fPower;
+			}
+		}
+
+		m_pDevice->m_pDevice->BeginWorldFX(vWORLD);
+		bSunShadow = m_pDevice->m_pDevice->HasShadowFX();
+	}
+
+	// The shadows baked into the map would darken the same places again.
+	CTachyonHUGEMAP::m_bHideShadow = bSunShadow ? TRUE : FALSE;
+}
+
+// Objects behind or beside the camera whose shadow can reach into the picture.
+void CTClientGame::RenderShadowOBJ()
+{
+	if(m_pDevice->m_pDevice->HasShadowFX())
+	{
+		m_pDevice->m_pDevice->SetShadowCast(TSHADOWCAST_ONLY);
+		CTachyonObject::m_bShadowOnly = TRUE;
+		CTachyonMesh::BeginGlobalDraw(m_pDevice->m_pDevice);
+
+		for( int i=0; i<INT(m_vMAP.m_vTSHADOWOBJ.size()); i++)
+			m_vMAP.m_vTSHADOWOBJ[i]->CTachyonObject::Render( m_pDevice, m_pCamera);
+
+		CTachyonMesh::EndGlobalDraw(m_pDevice->m_pDevice);
+		CTachyonObject::m_bShadowOnly = FALSE;
+	}
+	m_pDevice->m_pDevice->SetShadowCast(TSHADOWCAST_NONE);
 }
 
 void CTClientGame::RenderTSLASH()
@@ -2637,9 +2744,10 @@ void CTClientGame::RenderTOBJ( LPLISTTOBJBASE pLIST,
 	m_pDevice->m_pDevice->SetTexture( 0, CTClientObjBase::m_pTSHADOW->GetTexture());
 	CTMath::GetUVMatrix( &vUV, &vKEY);
 
-	for( itTOBJ = pLIST->begin(); itTOBJ != pLIST->end(); itTOBJ++)
-		if((*itTOBJ)->GetDrawShadow())
-			RenderTSQUARE( (*itTOBJ), &vUV, NULL, TOBJSHADOW_SCALE);
+	if(!m_pDevice->m_pDevice->HasShadowFX())
+		for( itTOBJ = pLIST->begin(); itTOBJ != pLIST->end(); itTOBJ++)
+			if((*itTOBJ)->GetDrawShadow())
+				RenderTSQUARE( (*itTOBJ), &vUV, NULL, TOBJSHADOW_SCALE);
 
 	if( m_pTNODEPATH || m_pTNODEPORTAL )
 	{
@@ -2736,7 +2844,8 @@ void CTClientGame::RenderTOBJ( CTClientObjBase *pTOBJ,
 {
 	bool bHighlight = (pTOBJ == m_pHIT && (m_pHIT != m_pTARGET || m_pHIT->m_bType == OT_SWITCH));
 
-	pTOBJ->m_bInSHADOW = m_vMAP.PtInSHADOW(
+	// With the shadow of the sun, a character in the shade is darkened by it.
+	pTOBJ->m_bInSHADOW = !m_pDevice->m_pDevice->HasShadowFX() && m_vMAP.PtInSHADOW(
 		pTOBJ->GetPositionX(),
 		pTOBJ->GetPositionZ()) ? TRUE : FALSE;
 
@@ -12596,6 +12705,10 @@ void CTClientGame::OnKeyUp( UINT nChar, int nRepCnt, UINT nFlags)
 
 	if( nChar == VK_SNAPSHOT )
 		TCapture();
+
+	// The world effects on and off, to compare. Home too: Mac keyboards have no Pause key.
+	if( nChar == VK_PAUSE || (nChar == VK_HOME && !GetCurEdit()) )
+		m_pDevice->m_pDevice->ToggleWorldFX();
 
 	TEdit *pTEDIT = GetCurEdit();
 
@@ -26056,6 +26169,14 @@ BYTE CTClientGame::GetSNDOption()
 BYTE CTClientGame::GetBGMOption()
 {
 	return CT3DMusic::m_bON;
+}
+
+// How far large objects are drawn, by the draw distance of the settings.
+FLOAT CTClientGame::GetViewDistance()
+{
+	FLOAT fVIEW = (m_vTOPTION.m_fOBJRange - TMIN_RANGEOPTION) / (TMAX_RANGEOPTION - TMIN_RANGEOPTION);
+
+	return TFARVIEW_MAX * min( 1.0f, max( 0.0f, fVIEW));
 }
 
 FLOAT CTClientGame::GetOBJRangeOption()

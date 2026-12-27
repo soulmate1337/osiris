@@ -71,6 +71,8 @@ enc_temp_folder/
 /Servers/Services/*.exe
 /Servers/Servicesd/*.exe
 /Game/TClient.exe
+/Game/PoC/
+/Game/PoC64/
 
 # ----- Runtime logs & crash dumps -----
 *.dmp

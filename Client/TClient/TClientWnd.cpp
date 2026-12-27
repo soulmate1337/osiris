@@ -7421,6 +7421,33 @@ CString _on_teleport_br(const CString& strCMD, const VECTORSTRING& vPARAM, DWORD
 	return "";
 }
 
+// /gold n, /silver n: an operator gives itself money (MapService.Gm.cs)
+CString _on_chatcmd_money(const CString& strCMD, const VECTORSTRING& vPARAM, DWORD_PTR dwUSER)
+{
+	CTClientGame *pTGAME = (CTClientGame *) dwUSER;
+	CTClientChar *pMAIN = pTGAME->GetMainChar();
+
+	if( pTGAME->GetSession() && pMAIN && vPARAM.size() == 1 )
+	{
+		MAPPLAYER mapNONE;
+		CString strBODY;
+		CString strLINE;
+
+		strBODY.Format( _T("!%s %s"), LPCTSTR(strCMD), LPCTSTR(vPARAM[0]));
+		strLINE.Format( _T("%04X%04X%s"), 0, strBODY.GetLength(), LPCTSTR(strBODY));		// as CTTextLinker::BuildNetString
+		pTGAME->GetSession()->SendCS_CHAT_REQ(
+			pMAIN->m_strNAME,
+			CHAT_NEAR,
+			0,
+			CString(_T("")),
+			strLINE,
+			pMAIN->m_bContryID,
+			mapNONE);
+	}
+
+	return "";
+}
+
 void CTClientWnd::InitChatProc()
 {
 	CTChatFrame* pChat = m_MainGame.m_pChatFrame;
@@ -7430,6 +7457,9 @@ void CTClientWnd::InitChatProc()
 	pChat->AddChatCmdProc("fps", _on_chatcmd_fps, (DWORD_PTR)(&m_MainGame));
 
 	pChat->AddChatCmdProc("f", _on_chatcmd_f, (DWORD_PTR)(&m_MainGame));
+
+	pChat->AddChatCmdProc("gold", _on_chatcmd_money, (DWORD_PTR)(&m_MainGame));
+	pChat->AddChatCmdProc("silver", _on_chatcmd_money, (DWORD_PTR)(&m_MainGame));
 
 	pChat->AddChatCmdProc("teleportbow", _on_teleport_bow, (DWORD_PTR)(&m_MainGame));
 	pChat->AddChatCmdProc("teleportbr", _on_teleport_br, (DWORD_PTR)(&m_MainGame));

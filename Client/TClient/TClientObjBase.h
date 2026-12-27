@@ -6,6 +6,7 @@ public:
 	static CT3DVertex m_vTSQUARE;
 	static CFont *m_pFONT;
 	static FLOAT m_fCamDist;
+	static FLOAT m_fViewDIST;		// how far large objects are drawn, 0: as in the original
 
 	static LPTEXTURESET m_pTSELECT;
 	static LPTEXTURESET m_pTSHADOW;
@@ -155,6 +156,7 @@ public:
 
 	BYTE m_bHouseMesh;
 	BYTE m_bForceDraw;
+	BYTE m_bFarView;				// large and part of the map: drawn as far as m_fViewDIST
 
 	BYTE m_bHideOnCapeMode;
 	BYTE m_bEquipMode;

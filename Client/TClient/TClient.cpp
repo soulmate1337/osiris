@@ -966,6 +966,11 @@ void CTClientApp::LoadStdProfileSettings()
 		_T("OBJRange"),
 		_T("1.0"))));
 
+	CTClientGame::m_fFogOPTION = min( 1.0f, max( 0.0f, FLOAT(atof(GetProfileString(
+		_T("Settings"),
+		_T("FogAmount"),
+		_T("0.5"))))));
+
 	CString strFont = GetProfileString(
 		_T("Settings"),
 		_T("Font"),
@@ -1186,6 +1191,13 @@ void CTClientApp::SaveStdProfileSettings()
 	WriteProfileString(
 		_T("Settings"),
 		_T("OBJRange"),
+		strValue);
+
+	strValue.Format( _T("%f"), CTClientGame::m_fFogOPTION);
+
+	WriteProfileString(
+		_T("Settings"),
+		_T("FogAmount"),
 		strValue);
 }
 

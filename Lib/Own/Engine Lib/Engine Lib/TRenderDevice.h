@@ -70,6 +70,73 @@ typedef CTVertexBuffer *LPTVERTEXBUFFER;
 typedef CTIndexBuffer *LPTINDEXBUFFER;
 
 
+// The frame of the world effects (TPostFX.h).
+struct TWORLDFX
+{
+	D3DMATRIX m_vVIEW;
+	D3DMATRIX m_vPROJ;
+	D3DXVECTOR3 m_vFOCUS;		// the character: the shadow map is centered around it
+	D3DXVECTOR3 m_vSUN;			// the direction the light of the sun travels
+	BOOL m_bSun;				// outdoors
+	BOOL m_bTown;				// a place of peace: hardly any mist
+	FLOAT m_fSand;				// 0 to 1: how much sand the wind carries here
+	FLOAT m_fFog;				// the fog setting of the game: 0 none, 1 as in GraphicsPoC.ini
+};
+
+// What draw calls do for the shadow map of the world effects.
+enum TSHADOWCAST
+{
+	TSHADOWCAST_NONE = 0,
+	TSHADOWCAST_DRAW,			// solid ones cast a shadow too
+	TSHADOWCAST_ONLY			// nothing but the shadow: objects out of view
+};
+
+// What the draw calls of the world are, for the relief of the world effects.
+enum TWORLDSURFACE
+{
+	TWORLDSURFACE_OBJECT = 0,
+	TWORLDSURFACE_TERRAIN,
+	TWORLDSURFACE_GRASS,		// terrain too, but flat: the blades stand on it
+	TWORLDSURFACE_NONE,			// no relief
+	TWORLDSURFACE_WATER			// after ShadeWorldFX: flat parts become real water
+};
+
+// A tuft of grass of the world effects, as post_grass_vs.sc reads it.
+struct TGRASSTUFT
+{
+	D3DXVECTOR3 m_vPOS;
+	FLOAT m_fHeight;			// 1 is the height set in GraphicsPoC.ini
+	FLOAT m_vCOLOR[3];
+	FLOAT m_fRank;				// 0-1: high ones end closer to the camera
+};
+
+// What lies on ground without grass, as post_cover_vs.sc reads it: a TGRASSTUFT whose height is
+// the size.
+enum TGROUNDCOVER
+{
+	TGROUNDCOVER_STONE = 0,
+	TGROUNDCOVER_FLATSTONE,
+	TGROUNDCOVER_LEAF,
+	TGROUNDCOVER_TWIG,
+	TGROUNDCOVER_COUNT
+};
+
+// A corner of the terrain's tiles, for the rock of the world effects. A patch has TROCK_TILES
+// tiles along a side and one more around it: TROCK_TILES + 3 corners in a row.
+#define TROCK_TILES		8
+
+struct TROCKCORNER
+{
+	D3DXVECTOR3 m_vPOS;
+	D3DXVECTOR3 m_vNORMAL;
+	FLOAT m_vROCK[3];
+	FLOAT m_vSOIL[3];
+	FLOAT m_fRock;				// 0 none, 1 rock
+};
+
+#define TMIST_SIZE		64
+#define TMIST_STEP		8
+
 class CTRenderDevice
 {
 public:
@@ -144,6 +211,50 @@ public:
 	virtual HRESULT SaveSurfaceToFile( LPCSTR pDestFile, D3DXIMAGE_FILEFORMAT DestFormat, LPTSURFACE pSrcSurface, const PALETTEENTRY *pSrcPalette, const RECT *pSrcRect) = 0;
 	virtual HRESULT SaveSurfaceToFileInMemory( LPD3DXBUFFER *ppDestBuf, D3DXIMAGE_FILEFORMAT DestFormat, LPTSURFACE pSrcSurface, const PALETTEENTRY *pSrcPalette, const RECT *pSrcRect) = 0;
 	virtual HRESULT SaveTextureToFile( LPCSTR pDestFile, D3DXIMAGE_FILEFORMAT DestFormat, LPTTEXTURE pSrcTexture, const PALETTEENTRY *pSrcPalette) = 0;
+
+	// The world effects, on bgfx only: from BeginWorldFX to EndWorldFX the back buffer is
+	// an HDR picture. ShadeWorldFX darkens what is drawn so far (ambient occlusion, shadows).
+	virtual void ToggleWorldFX() {}
+	virtual BOOL BeginWorldFX( const TWORLDFX& vWORLD) { return FALSE; }
+	virtual BOOL HasShadowFX() { return FALSE; }
+	virtual void SetShadowCast( BYTE bCAST) {}
+	virtual void ShadeWorldFX() {}
+	virtual void EndWorldFX() {}
+
+	// The air of the world effects: mist, shafts of light. After the water and before the
+	// effects of skills, which stay clear. EndWorldFX does it when it was not called.
+	virtual void MistWorldFX() {}
+
+	// The lie of the land for the mist: TMIST_SIZE x TMIST_SIZE places of TMIST_STEP units, the
+	// first one at nX, nZ units: the height the mist lies at, and how far the ground rises
+	// above it nearby. GetMistArea is 0 when none is wanted, else like GetGroundArea.
+	virtual DWORD GetMistArea( D3DXVECTOR3 *pCENTER) { return 0; }
+	virtual void SetMist( int nX, int nZ, const FLOAT *pDATA) {}
+	virtual void SetWorldSurface( BYTE bSURFACE) {}
+
+	// The grass of the world effects. GetGrassArea is FALSE when none is wanted, else where
+	// it grows and how many tufts a square unit holds. AddGrass takes a round patch sorted by
+	// rank, whose memory has to stay until ShadeWorldFX draws it in the light of now.
+	virtual BOOL GetGrassArea( D3DXVECTOR3 *pCENTER, FLOAT *pRADIUS, FLOAT *pDENSITY) { return FALSE; }
+	virtual void AddGrass( const TGRASSTUFT *pTUFT, UINT nCount, const D3DXVECTOR3& vCENTER, FLOAT fRADIUS) {}
+
+	// What lies on bare ground, in the same way; density is 1 for the usual amount.
+	virtual BOOL GetCoverArea( D3DXVECTOR3 *pCENTER, FLOAT *pRADIUS, FLOAT *pDENSITY) { return FALSE; }
+	virtual void AddCover( BYTE bKIND, const TGRASSTUFT *pTUFT, UINT nCount, const D3DXVECTOR3& vCENTER, FLOAT fRADIUS) {}
+
+	// The ground around the camera, so objects can grow out of it: 64 x 64 corners of the
+	// terrain's tiles, repeating. GetGroundArea is 0 when it is not wanted, else a number that
+	// changes when all of it has to be sent again. SetGround takes 8 x 8 corners: color, height.
+	virtual DWORD GetGroundArea( D3DXVECTOR3 *pCENTER) { return 0; }
+	virtual void SetGround( int nX, int nZ, const FLOAT *pDATA, FLOAT fTile) {}
+
+	// The rock of the world effects. GetRockArea is FALSE when none is wanted. DrawRock draws a
+	// patch in the light of now; it is FALSE when it does not know the patch and needs pCORNER.
+	virtual BOOL GetRockArea( D3DXVECTOR3 *pCENTER, FLOAT *pRADIUS) { return FALSE; }
+	virtual BOOL DrawRock( UINT64 qwPATCH, const TROCKCORNER *pCORNER, FLOAT fTile) { return TRUE; }
+
+	// The average color of a texture, 0-1.
+	virtual BOOL GetTextureColor( LPTTEXTURE pTexture, FLOAT *pRGB) { return FALSE; }
 
 protected:
 	CTRenderDevice() { m_pCURRENT = this; }
