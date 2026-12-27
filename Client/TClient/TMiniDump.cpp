@@ -7,6 +7,9 @@
 #include "TMailSender.h"
 #include "TSystemInfo.h"
 #include "TClientGame.h"
+#include "TClientLog.h"
+#include <signal.h>
+#include <exception>
 
 #define WINDOW_TITLE	"TDUMP"
 #define WINDOW_CALSS	"DUMP"
@@ -44,8 +47,76 @@ CString 		g_strInfoMsg;
 CString			g_strEnumMod;
 SOCKET			g_sock;
 
+// Writes the dump right away, before any dialog. Once: what fails after that is a consequence.
+static void RecordCrash( const char *pREASON, _EXCEPTION_POINTERS *pException)
+{
+	static volatile LONG nDone = 0;
+	if( ::InterlockedExchange( &nDone, 1) )
+		return;
+
+	CONTEXT vCONTEXT;
+	EXCEPTION_RECORD vRECORD;
+	_EXCEPTION_POINTERS vPOINTERS = { &vRECORD, &vCONTEXT };
+	if(!pException)
+	{
+		::RtlCaptureContext(&vCONTEXT);
+		ZeroMemory( &vRECORD, sizeof(vRECORD));
+		vRECORD.ExceptionCode = 0xE0000001;
+		vRECORD.ExceptionAddress = _ReturnAddress();
+		pException = &vPOINTERS;
+	}
+
+	TClientLog( "CRASH %s, code %08lX, exe + %llX", pREASON, pException->ExceptionRecord->ExceptionCode,
+		(unsigned long long)((UINT_PTR) pException->ExceptionRecord->ExceptionAddress - (UINT_PTR) ::GetModuleHandle(NULL)));
+
+	char vPATH[MAX_PATH];
+	DWORD dwLength = ::GetModuleFileNameA( NULL, vPATH, MAX_PATH);
+	SYSTEMTIME t;
+	::GetLocalTime(&t);
+	if( dwLength < 4 || dwLength + 40 > MAX_PATH )
+		return;
+	sprintf_s( &vPATH[dwLength - 4], MAX_PATH - dwLength + 4, "-crash-%04d%02d%02d-%02d%02d%02d.dmp", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+
+	HANDLE hFILE = ::CreateFileA( vPATH, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if( hFILE == INVALID_HANDLE_VALUE )
+		return;
+	MINIDUMP_EXCEPTION_INFORMATION vINFO = { ::GetCurrentThreadId(), pException, FALSE };
+	BOOL bDone = ::MiniDumpWriteDump( ::GetCurrentProcess(), ::GetCurrentProcessId(), hFILE,
+		MINIDUMP_TYPE(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules), &vINFO, NULL, NULL);
+	::CloseHandle(hFILE);
+	TClientLog( bDone ? "dump written: %s" : "dump failed: %s", vPATH);
+}
+
+// The ends that never reach the exception filter: abort (the renderer's too), an exception
+// nobody catches, a pure virtual call, a bad argument for the C library.
+static void EndCrashed( const char *pREASON)
+{
+	RecordCrash( pREASON, NULL);
+	::TerminateProcess( ::GetCurrentProcess(), 0xE0000001);
+}
+static void OnAbort( int nSignal) { EndCrashed("abort"); }
+static void OnTerminate() { EndCrashed("uncaught exception"); }
+static void OnPureCall() { EndCrashed("pure virtual call"); }
+static void OnBadParameter( const wchar_t *, const wchar_t *, const wchar_t *, unsigned int, uintptr_t) { EndCrashed("invalid parameter"); }
+
+// Windows ends the process itself after a broken heap: this is the last chance to see it.
+static LONG CALLBACK OnFirstChance( _EXCEPTION_POINTERS *pException)
+{
+	if( pException->ExceptionRecord->ExceptionCode == 0xC0000374 )
+		RecordCrash( "broken heap", pException);
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
 CTMiniDump::CTMiniDump()
 {
+	ULONG dwStack = 64 * 1024;
+	::SetThreadStackGuarantee(&dwStack);
+	::AddVectoredExceptionHandler( 1, OnFirstChance);
+	signal( SIGABRT, OnAbort);
+	std::set_terminate(OnTerminate);
+	_set_purecall_handler(OnPureCall);
+	_set_invalid_parameter_handler(OnBadParameter);
+
 	// 예외가 발생하면 인터랩터
 	::SetUnhandledExceptionFilter(TopLevelExceptionFilter);
 }
@@ -136,6 +207,8 @@ BOOL CALLBACK EnumerateLoadedModulesProc(PCSTR ModuleName, DWORD_PTR ModuleBase,
 
 LONG WINAPI CTMiniDump::TopLevelExceptionFilter(_EXCEPTION_POINTERS *pException)
 {
+	RecordCrash( "unhandled exception", pException);
+
 	if(g_sock != INVALID_SOCKET)
 	{
 		CTachyonSession * pSession = CTachyonSession::GetSession(g_sock);

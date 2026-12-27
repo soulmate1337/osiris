@@ -6,9 +6,11 @@ class CT3DTexture
 public:
 	LPBYTE m_pTDATA;
 	BYTE m_bEnabled;
+	DWORD m_dwHD;		// its ID when there is a finer one in Data\HD, or 0
 
 public:
 	LPTTEXTURE GetTEX();
+	void LoadHD();
 
 	void SaveImageFile(LPCSTR strFileName, D3DXIMAGE_FILEFORMAT destFormat, LPTTEXTURE pTEX);
 

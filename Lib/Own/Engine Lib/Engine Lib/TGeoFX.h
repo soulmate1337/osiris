@@ -9,6 +9,7 @@
 //
 // BuildRock grows angular rock on steep ground out of the corners of the terrain's tiles.
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -144,6 +145,21 @@ struct TGEOVERTEX
 	FLOAT m_vUV[4];
 };
 
+// What moves a vertex of a skinned mesh, and the vertex as it is drawn (T3DFVF_WMESHVERTEX).
+struct TGEOSKIN
+{
+	FLOAT m_vWEIGHT[3];		// the fourth makes the sum 1
+	BYTE m_vBONE[4];
+};
+
+struct TSKINVERTEX
+{
+	D3DXVECTOR3 m_vPOS;
+	TGEOSKIN m_vSKIN;
+	D3DXVECTOR3 m_vNORMAL;
+	FLOAT m_vUV[2];
+};
+
 struct TGEOMESH
 {
 	std::vector<BYTE> m_vVERTEX;
@@ -160,6 +176,12 @@ struct TREFINEJOB
 	FLOAT m_fDepth = 1.0f;			// strength of the relief
 	FLOAT m_fRound = 1.0f;			// strength of the rounding
 	UINT m_nMaxTriangles = 16000;
+	bool m_bCrown = false;			// a closed crown of foliage: round all over, with lumps
+
+	// Skinned meshes: one for each vertex, and the length of an edge in world units. It must be
+	// the same for all parts of a body, or their seams would be divided differently.
+	std::vector<TGEOSKIN> m_vSKIN;
+	FLOAT m_fEdge = 0.025f;
 };
 
 // Leaves: every flat card of a crown is bent like a twig, and gets a second, smaller card that
@@ -331,6 +353,162 @@ public:
 	}
 };
 
+// A crown that is one closed shape with foliage painted on it, like that of the mushroom trees.
+// CTRefine makes it round and gives it lumps, Run lets real leaves grow out of it: each takes
+// its color from the place of the texture it grows on.
+class CTCrown
+{
+public:
+	// How far apart the lumps of a crown are, in world units, by its surface.
+	static FLOAT GetLump( FLOAT fArea) { return TMax( 0.45f, TMin( 2.4f, sqrtf(fArea) * 0.11f)); }
+
+	// Round tufts next to each other: how far one stands out at a place.
+	static FLOAT Lump( const D3DXVECTOR3& vPOS, FLOAT fLump)
+	{
+		FLOAT fSum = 0.0f;
+		for( int o=0; o<2; o++)
+		{
+			FLOAT fCell = o ? fLump * 0.45f : fLump;
+			D3DXVECTOR3 p = vPOS / fCell;
+			int x0 = int(floorf(p.x));
+			int y0 = int(floorf(p.y));
+			int z0 = int(floorf(p.z));
+			FLOAT fBest = 4.0f;
+
+			for( int z=z0-1; z<=z0+1; z++)
+				for( int y=y0-1; y<=y0+1; y++)
+					for( int x=x0-1; x<=x0+1; x++)
+					{
+						UINT n = Hash( UINT(x) * 73856093U ^ UINT(y) * 19349663U ^ UINT(z) * 83492791U ^ UINT(o));
+						D3DXVECTOR3 d( x + (n & 1023) / 1023.0f - p.x, y + ((n >> 10) & 1023) / 1023.0f - p.y, z + ((n >> 20) & 1023) / 1023.0f - p.z);
+						fBest = TMin( fBest, D3DXVec3LengthSq(&d));
+					}
+			fSum += (0.55f - TMin( fBest, 1.1f)) * fCell * 0.42f;
+		}
+		return fSum;
+	}
+
+	static void Run( const TREFINEJOB& J, FLOAT fFull, TGEOMESH *pOut)
+	{
+		size_t nFaces = pOut->m_vINDEX.size() / 3;
+		size_t nVerts = pOut->m_vVERTEX.size() / sizeof(TGEOVERTEX);
+		if( !nFaces || fFull <= 0.0f )
+			return;
+
+		std::vector<TGEOVERTEX> vOUT(nVerts);
+		memcpy( &vOUT[0], &pOut->m_vVERTEX[0], pOut->m_vVERTEX.size());
+
+		auto Area = [&]( size_t f, D3DXVECTOR3 *pNORMAL)
+		{
+			const D3DXVECTOR3& a = vOUT[pOut->m_vINDEX[f * 3]].m_vPOS;
+			D3DXVECTOR3 e1 = vOUT[pOut->m_vINDEX[f * 3 + 1]].m_vPOS - a;
+			D3DXVECTOR3 e2 = vOUT[pOut->m_vINDEX[f * 3 + 2]].m_vPOS - a;
+			D3DXVec3Cross( pNORMAL, &e1, &e2);
+			return D3DXVec3Length(pNORMAL) * 0.5f * J.m_fScale * J.m_fScale;
+		};
+
+		D3DXVECTOR3 n;
+		double fArea = 0.0;
+		for( size_t f=0; f<nFaces; f++)
+			fArea += Area( f, &n);
+		if( fArea <= 0.0 )
+			return;
+
+		// Small crowns have small leaves; the giants larger ones, or they would need too many.
+		FLOAT fSize = TMax( TMax( 0.13f, TMin( 0.30f, sqrtf(FLOAT(fArea)) * 0.021f)), sqrtf( FLOAT(fArea) * 2.4f * fFull / MAXLEAVES));
+		FLOAT fDensity = 2.4f * fFull / (fSize * fSize);
+		FLOAT fOwed = 0.0f;
+		UINT nSeed = 4711U;
+		auto Rand = [&]() { nSeed = nSeed * 1664525U + 1013904223U; return FLOAT(nSeed >> 16) / 65535.0f; };
+
+		for( size_t f=0; f<nFaces; f++)
+		{
+			fOwed += Area( f, &n) * fDensity;
+			if( fOwed < 1.0f )
+				continue;
+			D3DXVec3Normalize( &n, &n);
+
+			// By value: vOUT grows.
+			TGEOVERTEX v[3] = { vOUT[pOut->m_vINDEX[f * 3]], vOUT[pOut->m_vINDEX[f * 3 + 1]], vOUT[pOut->m_vINDEX[f * 3 + 2]] };
+			D3DXVECTOR3 vSUM = v[0].m_vNORMAL + v[1].m_vNORMAL + v[2].m_vNORMAL;
+			if( D3DXVec3Dot( &n, &vSUM) < 0.0f )
+				n = -n;
+
+			for( ; fOwed >= 1.0f; fOwed -= 1.0f)
+			{
+				FLOAT a = Rand();
+				FLOAT b = Rand();
+				if( a + b > 1.0f )
+				{
+					a = 1.0f - a;
+					b = 1.0f - b;
+				}
+				TGEOVERTEX r;
+				r.m_vPOS = v[0].m_vPOS * (1.0f - a - b) + v[1].m_vPOS * a + v[2].m_vPOS * b;
+				r.m_vNORMAL = v[0].m_vNORMAL * (1.0f - a - b) + v[1].m_vNORMAL * a + v[2].m_vNORMAL * b;
+				for( int k=0; k<4; k++)
+					r.m_vUV[k] = v[0].m_vUV[k] * (1.0f - a - b) + v[1].m_vUV[k] * a + v[2].m_vUV[k] * b;
+
+				// Hangs down over the ones below it, a little to all sides, and stands off.
+				D3DXVECTOR3 vTO( Rand() * 2.0f - 1.0f, Rand() * 2.0f - 1.9f, Rand() * 2.0f - 1.0f);
+				vTO -= n * D3DXVec3Dot( &vTO, &n);
+				if( D3DXVec3Length(&vTO) < 0.05f )
+					continue;
+				D3DXVec3Normalize( &vTO, &vTO);
+				FLOAT fUp = 0.25f + 0.75f * Rand();
+				D3DXVECTOR3 vALONG = vTO * cosf(fUp) + n * sinf(fUp);
+				D3DXVECTOR3 vSIDE;
+				D3DXVec3Cross( &vSIDE, &vALONG, &n);
+				D3DXVec3Normalize( &vSIDE, &vSIDE);
+				D3DXVECTOR3 vFACE;
+				D3DXVec3Cross( &vFACE, &vSIDE, &vALONG);
+
+				FLOAT fLong = fSize * (1.2f + 0.7f * Rand()) / J.m_fScale;
+				FLOAT fWide = fLong * (0.24f + 0.08f * Rand());
+				FLOAT fU = (Rand() - 0.5f) * 0.10f;
+				FLOAT fV = (Rand() - 0.5f) * 0.10f;
+				D3DXVECTOR3 vMID = r.m_vNORMAL * 0.55f + vFACE * 0.75f;
+
+				// The stem, the two sides, raised, and the tip, bent down.
+				TGEOVERTEX q[4];
+				for( int k=0; k<4; k++)
+					q[k] = r;
+				q[0].m_vPOS = r.m_vPOS - n * (fLong * 0.12f);
+				q[1].m_vPOS = r.m_vPOS + vALONG * (fLong * 0.45f) - vSIDE * fWide + vFACE * (fWide * 0.35f);
+				q[2].m_vPOS = r.m_vPOS + vALONG * (fLong * 0.45f) + vSIDE * fWide + vFACE * (fWide * 0.35f);
+				q[3].m_vPOS = r.m_vPOS + vALONG * fLong - vFACE * (fLong * 0.10f);
+				q[1].m_vNORMAL = vMID + vSIDE * 0.45f;
+				q[2].m_vNORMAL = vMID - vSIDE * 0.45f;
+				q[0].m_vNORMAL = q[3].m_vNORMAL = vMID;
+				for( int k=0; k<4; k++)
+				{
+					D3DXVec3Normalize( &q[k].m_vNORMAL, &q[k].m_vNORMAL);
+					q[k].m_vUV[0] += fU + (k == 1 ? -0.006f : k == 2 ? 0.006f : 0.0f);
+					q[k].m_vUV[1] += fV + (k == 0 ? 0.010f : k == 3 ? -0.010f : 0.0f);
+				}
+
+				uint32_t nBase = uint32_t(vOUT.size());
+				vOUT.insert( vOUT.end(), q, q + 4);
+				uint32_t vTRI[6] = { nBase, nBase + 1, nBase + 3, nBase, nBase + 3, nBase + 2 };
+				pOut->m_vINDEX.insert( pOut->m_vINDEX.end(), vTRI, vTRI + 6);
+			}
+		}
+
+		pOut->m_vVERTEX.resize(vOUT.size() * sizeof(TGEOVERTEX));
+		memcpy( &pOut->m_vVERTEX[0], &vOUT[0], pOut->m_vVERTEX.size());
+	}
+
+private:
+	enum { MAXLEAVES = 80000 };
+
+	static UINT Hash( UINT n)
+	{
+		n = (n ^ (n >> 15)) * 2246822519U;
+		n = (n ^ (n >> 13)) * 3266489917U;
+		return n ^ (n >> 16);
+	}
+};
+
 class CTRefine
 {
 public:
@@ -370,6 +548,7 @@ private:
 
 	const TREFINEJOB& J;
 	std::vector<int> m_vWELD;
+	std::vector<int> m_vLAYER;		// of a face: added to its corners
 	std::vector<D3DXVECTOR3> m_vFACE;
 	std::vector<D3DXVECTOR3> m_vCORNER;
 	std::vector<int> m_vSET;
@@ -410,6 +589,11 @@ private:
 			if( m_vWELD[i] == int(m_vPLACE.size()) )
 				m_vPLACE.push_back(J.m_vVERTEX[i].m_vPOS);
 		}
+
+		bool bSkin = !J.m_vSKIN.empty();
+		m_vLAYER.assign( nFaces, 0);
+		if(bSkin)
+			FindBacks(nFaces);
 
 		// Faces and edges.
 		double fArea = 0.0;
@@ -458,7 +642,7 @@ private:
 			D3DXVECTOR3 n1;
 			D3DXVec3Normalize( &n0, &m_vFACE[e.m_vFACE[0]]);
 			D3DXVec3Normalize( &n1, &m_vFACE[e.m_vFACE[1]]);
-			if( D3DXVec3Dot( &n0, &n1) < 0.46f )
+			if( bSkin ? !IsRound( e.m_vFACE[0], e.m_vFACE[1], a, b) : D3DXVec3Dot( &n0, &n1) < (J.m_bCrown ? -0.5f : 0.46f) )
 			{
 				// Only an edge that stands out is worn off, not the bottom of a groove.
 				D3DXVECTOR3 vOPPOSITE = m_vPLACE[a];
@@ -468,7 +652,7 @@ private:
 				vOPPOSITE -= m_vPLACE[a];
 				D3DXVec3Normalize( &vOPPOSITE, &vOPPOSITE);
 
-				e.m_bBevel = D3DXVec3Dot( &vOPPOSITE, &n0) < -0.05f && D3DXVec3Dot( &n0, &n1) > -0.95f;
+				e.m_bBevel = !bSkin && D3DXVec3Dot( &vOPPOSITE, &n0) < -0.05f && D3DXVec3Dot( &n0, &n1) > -0.95f;
 				AddChain( a, b, e.m_bBevel, !e.m_bBevel);
 				continue;
 			}
@@ -493,7 +677,7 @@ private:
 				D3DXVECTOR3 n;
 				D3DXVec3Normalize( &e1, &e1);
 				D3DXVec3Normalize( &e2, &e2);
-				D3DXVec3Normalize( &n, &m_vFACE[f]);
+				D3DXVec3Normalize( &n, bSkin ? &V( f, c).m_vNORMAL : &m_vFACE[f]);
 				vSUM[Find(int(f * 3 + c))] += n * acosf(TMax( -1.0f, TMin( 1.0f, D3DXVec3Dot( &e1, &e2))));
 			}
 		m_vCORNER.resize(nFaces * 3);
@@ -503,6 +687,14 @@ private:
 		// How fine, in units of the mesh.
 		FLOAT fWorldArea = FLOAT(fArea) * J.m_fScale * J.m_fScale;
 		FLOAT fEdge = TMax( 0.055f, sqrtf( fWorldArea / (0.26f * J.m_nMaxTriangles)));
+		if(bSkin)
+		{
+			// The parts of a body have to split their common seams alike, so the length is
+			// fixed. Giants take steps of two, or they would get millions of triangles.
+			fEdge = J.m_fEdge;
+			while( fWorldArea / (0.26f * fEdge * fEdge) > 90000.0f )
+				fEdge *= 2.0f;
+		}
 		m_fTarget = fEdge / J.m_fScale;
 
 		// The level of the texture with one texel for each point, and a blurred one: only
@@ -536,6 +728,7 @@ private:
 
 		// Split and curve each face.
 		std::vector<TGEOVERTEX> vOUT;
+		std::vector<TGEOSKIN> vSKIN;
 		std::vector<int> vSHARE;
 		std::vector<TSHARED> vSHARED;
 		std::unordered_map<TKEY, int, THASH> mapSHARED;
@@ -595,6 +788,8 @@ private:
 					s.m_bBevel = true;
 
 				vOUT.push_back(v);
+				if(bSkin)
+					vSKIN.push_back(Blend( f, w));
 				vSHARE.push_back(nShare);
 			}
 			for( size_t i=0; i<m_vTRI.size(); i++)
@@ -605,6 +800,8 @@ private:
 		// enough to show it.
 		FLOAT fWorn = TMin( J.m_fRound, 1.0f) * TMax( 0.0f, TMin( 1.0f, 1.0f - (fEdge - 0.06f) / 0.12f));
 		FLOAT fBevel = TMin( fEdge * 0.3f, 0.02f) / J.m_fScale * fWorn;
+
+		FLOAT fLump = CTCrown::GetLump(fWorldArea);
 
 		// Move the points, and turn the normals of the model by what that changed.
 		for( size_t i=0; i<pOut->m_vINDEX.size(); i+=3)
@@ -621,7 +818,10 @@ private:
 
 			// More out than in: many models have another one close under their surface.
 			fHeight *= fHeight < 0.0f ? 0.10f : 0.55f;
-			vOUT[i].m_vPOS += s.m_vNORMAL * ((fHeight * fDepth * (s.m_bBevel ? 0.5f : 1.0f) - (s.m_bBevel ? fBevel : 0.0f)) / fLength);
+			FLOAT fMove = fHeight * fDepth * (s.m_bBevel ? 0.5f : 1.0f) - (s.m_bBevel ? fBevel : 0.0f);
+			if(J.m_bCrown)
+				fMove += CTCrown::Lump( vOUT[i].m_vPOS * J.m_fScale, fLump) / J.m_fScale;
+			vOUT[i].m_vPOS += s.m_vNORMAL * (fMove / fLength);
 		}
 
 		for( size_t i=0; i<pOut->m_vINDEX.size(); i+=3)
@@ -645,9 +845,120 @@ private:
 			D3DXVec3Normalize( &vOUT[i].m_vNORMAL, &vOUT[i].m_vNORMAL);
 		}
 
+		if(bSkin)
+		{
+			pOut->m_vVERTEX.resize(vOUT.size() * sizeof(TSKINVERTEX));
+			for( size_t i=0; i<vOUT.size(); i++)
+			{
+				TSKINVERTEX& v = ((TSKINVERTEX *) &pOut->m_vVERTEX[0])[i];
+				v.m_vPOS = vOUT[i].m_vPOS;
+				v.m_vSKIN = vSKIN[i];
+				v.m_vNORMAL = vOUT[i].m_vNORMAL;
+				v.m_vUV[0] = vOUT[i].m_vUV[0];
+				v.m_vUV[1] = vOUT[i].m_vUV[1];
+			}
+			return;
+		}
+
 		pOut->m_vVERTEX.resize(vOUT.size() * sizeof(TGEOVERTEX));
 		if(!vOUT.empty())
 			memcpy( &pOut->m_vVERTEX[0], &vOUT[0], pOut->m_vVERTEX.size());
+	}
+
+	// Cloaks and skirts have a second set of faces for their back, on the same corners. They
+	// become a surface of their own, or no edge would have the two faces a curve needs.
+	void FindBacks( size_t nFaces)
+	{
+		int nPlaces = int(m_vPLACE.size());
+		std::map< std::vector<int>, bool> mapFACE;
+
+		for( size_t f=0; f<nFaces; f++)
+		{
+			// Turned so that the smallest corner is first: the winding stays.
+			int v[3] = { W( f, 0), W( f, 1), W( f, 2) };
+			int nFirst = v[0] < v[1] ? (v[0] < v[2] ? 0 : 2) : (v[1] < v[2] ? 1 : 2);
+			std::vector<int> vFACE = { v[nFirst], v[(nFirst + 1) % 3], v[(nFirst + 2) % 3] };
+			std::vector<int> vBACK = { vFACE[0], vFACE[2], vFACE[1] };
+
+			if(mapFACE.count(vBACK))
+				m_vLAYER[f] = nPlaces;
+			else
+				mapFACE[vFACE] = true;
+		}
+		for( int i=0; i<nPlaces; i++)
+			m_vPLACE.push_back(D3DXVECTOR3(m_vPLACE[i]));
+	}
+
+	// Whether the model lights two faces as one round surface: its normals say so better than
+	// the angle, an arm often has four sides only.
+	bool IsRound( int f0, int f1, int a, int b)
+	{
+		for( int c0=0; c0<3; c0++)
+			for( int c1=0; c1<3; c1++)
+			{
+				int w = W( f0, c0);
+				if( (w == a || w == b) && w == W( f1, c1) )
+				{
+					D3DXVECTOR3 n0;
+					D3DXVECTOR3 n1;
+					D3DXVec3Normalize( &n0, &V( f0, c0).m_vNORMAL);
+					D3DXVec3Normalize( &n1, &V( f1, c1).m_vNORMAL);
+					if( D3DXVec3Dot( &n0, &n1) < 0.8f )
+						return false;
+				}
+			}
+		return true;
+	}
+
+	// The bones of a point: those of the corners, by how near they are, and of these the four
+	// that count most. A point on an edge only gets those of its two ends, so that it moves the
+	// same on both sides.
+	TGEOSKIN Blend( size_t f, const FLOAT *pCorner)
+	{
+		std::pair<FLOAT, int> v[12];
+		int nCount = 0;
+
+		for( int c=0; c<3; c++)
+		{
+			if( pCorner[c] <= 0.0f )
+				continue;
+
+			const TGEOSKIN& s = J.m_vSKIN[J.m_vINDEX[f * 3 + c]];
+			FLOAT vWEIGHT[4] = { s.m_vWEIGHT[0], s.m_vWEIGHT[1], s.m_vWEIGHT[2], 1.0f - s.m_vWEIGHT[0] - s.m_vWEIGHT[1] - s.m_vWEIGHT[2] };
+			for( int i=0; i<4; i++)
+			{
+				if( vWEIGHT[i] < 0.0005f )
+					continue;
+
+				int n = 0;
+				while( n < nCount && v[n].second != s.m_vBONE[i] )
+					n++;
+				if( n == nCount )
+					v[nCount++] = std::make_pair( 0.0f, int(s.m_vBONE[i]));
+				v[n].first += vWEIGHT[i] * pCorner[c];
+			}
+		}
+		std::sort( v, v + nCount, []( const std::pair<FLOAT, int>& a, const std::pair<FLOAT, int>& b)
+		{
+			return fabsf(a.first - b.first) > 0.00001f ? a.first > b.first : a.second < b.second;
+		});
+
+		FLOAT fSum = 0.0f;
+		for( int i=0; i<nCount && i<4; i++)
+			fSum += v[i].first;
+
+		TGEOSKIN vOUT = { { 0.0f, 0.0f, 0.0f }, { 0, 0, 0, 0 } };
+		for( int i=0; i<nCount && i<4; i++)
+		{
+			vOUT.m_vBONE[i] = BYTE(v[i].second);
+			if( i < 3 )
+				vOUT.m_vWEIGHT[i] = v[i].first / fSum;
+		}
+
+		// With fewer bones rounding leaves a tiny rest for the fourth: a bone that is used.
+		for( int i=nCount; i<4; i++)
+			vOUT.m_vBONE[i] = vOUT.m_vBONE[0];
+		return vOUT;
 	}
 
 	static void AddNormal( const std::vector<TGEOVERTEX>& vOUT, const std::vector<int>& vSHARE, std::vector<TSHARED>& vSHARED, const uint32_t *pTRI, D3DXVECTOR3 TSHARED::*pNORMAL)
@@ -662,7 +973,7 @@ private:
 
 	const TGEOVERTEX& V( size_t f, int c) { return J.m_vVERTEX[J.m_vINDEX[f * 3 + c]]; }
 	const D3DXVECTOR3& P( size_t f, int c) { return V( f, c).m_vPOS; }
-	int W( size_t f, int c) { return m_vWELD[J.m_vINDEX[f * 3 + c]]; }
+	int W( size_t f, int c) { return m_vWELD[J.m_vINDEX[f * 3 + c]] + m_vLAYER[f]; }
 
 	void AddChain( int a, int b, bool bBevel, bool bKeep)
 	{
@@ -774,6 +1085,9 @@ private:
 				m_vE[c][1] = HardPoint( W( f, d), W( f, c));
 			}
 
+			// Bodies: 3 cm, or armor would come through what is worn over it.
+			FLOAT fMost = J.m_vSKIN.empty() ? 0.08f : 0.03f;
+
 			// At most 8 cm out, and less where it would be far more: the cloths of a tent lie over
 			// each other, and the curve would lift one off the next or push it through.
 			for( int n=0; n<2; n++)
@@ -781,8 +1095,10 @@ private:
 				D3DXVECTOR3 vFLAT = n ? p1 - e / 3.0f : p0 + e / 3.0f;
 				D3DXVECTOR3 vOUT = m_vE[c][n] - vFLAT;
 				FLOAT fOut = D3DXVec3Length(&vOUT) * J.m_fScale * 0.75f;
-				if( fOut > 0.08f )
-					m_vE[c][n] = vFLAT + vOUT * (0.08f / fOut * 0.08f / fOut);
+				if(J.m_bCrown)
+					fMost = D3DXVec3Length(&e) * J.m_fScale * 0.22f;
+				if( fOut > fMost )
+					m_vE[c][n] = vFLAT + vOUT * (fMost / fOut * fMost / fOut);
 			}
 			vEDGE += m_vE[c][0] + m_vE[c][1];
 		}

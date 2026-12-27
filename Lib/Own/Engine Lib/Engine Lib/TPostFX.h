@@ -18,7 +18,8 @@ struct TPOSTFXOPTION
 {
 	int m_nEnabled = 0;
 	int m_nShadows = 1;
-	int m_nSmoothEdges = 1;
+	int m_nSmoothEdges = 2;				// 0 off, 1 on the finished picture (FXAA), 2 over time (TAA)
+	FLOAT m_fScale = 100.0f;				// size of the world picture in percent of the screen
 	int m_nDebug = 0;
 
 	FLOAT m_fAO = 0.75f;
@@ -63,6 +64,12 @@ struct TPOSTFXOPTION
 	FLOAT m_fSolidDepth = 1.0f;
 	FLOAT m_fSolidDistance = 45.0f;
 
+	int m_nBodies = 1;
+	FLOAT m_fBodyRound = 1.0f;
+	FLOAT m_fBodyDistance = 35.0f;
+	FLOAT m_fBodyShine = 1.0f;
+	int m_nCloaks = 1;
+
 	int m_nLeaves = 1;
 	FLOAT m_fLeafLight = 1.0f;
 	FLOAT m_fLeafWind = 0.25f;
@@ -88,6 +95,9 @@ struct TPOSTFXOPTION
 	FLOAT m_fRim = 1.0f;
 	FLOAT m_fRockRim = 0.6f;
 
+	FLOAT m_fTone = 1.0f;
+	FLOAT m_fBounce = 1.0f;
+
 	void Load( const char *pFILENAME)
 	{
 		*this = TPOSTFXOPTION();
@@ -100,6 +110,7 @@ struct TPOSTFXOPTION
 			{ "Enabled", NULL, &m_nEnabled },
 			{ "Shadows", NULL, &m_nShadows },
 			{ "SmoothEdges", NULL, &m_nSmoothEdges },
+			{ "RenderScale", &m_fScale, NULL },
 			{ "Debug", NULL, &m_nDebug },
 			{ "AmbientOcclusion", &m_fAO, NULL },
 			{ "AmbientOcclusionRadius", &m_fAORadius, NULL },
@@ -113,6 +124,8 @@ struct TPOSTFXOPTION
 			{ "Saturation", &m_fSaturation, NULL },
 			{ "Warmth", &m_fWarmth, NULL },
 			{ "Sharpen", &m_fSharpen, NULL },
+			{ "AreaLight", &m_fTone, NULL },
+			{ "BouncedLight", &m_fBounce, NULL },
 			{ "GroundRelief", &m_fRelief, NULL },
 			{ "ObjectRelief", &m_fObjectRelief, NULL },
 			{ "GroundDepth", &m_fParallax, NULL },
@@ -151,6 +164,11 @@ struct TPOSTFXOPTION
 			{ "ObjectRounding", &m_fSolidRound, NULL },
 			{ "ObjectDepth", &m_fSolidDepth, NULL },
 			{ "ObjectDistance", &m_fSolidDistance, NULL },
+			{ "Characters", NULL, &m_nBodies },
+			{ "CharacterRounding", &m_fBodyRound, NULL },
+			{ "CharacterDistance", &m_fBodyDistance, NULL },
+			{ "CharacterShine", &m_fBodyShine, NULL },
+			{ "CloakPhysics", NULL, &m_nCloaks },
 			{ "Leaves", NULL, &m_nLeaves },
 			{ "LeafLight", &m_fLeafLight, NULL },
 			{ "LeafWind", &m_fLeafWind, NULL },
@@ -181,6 +199,7 @@ struct TPOSTFXOPTION
 		}
 		fclose(pFILE);
 
+		m_fScale = Limit( m_fScale, 50.0f, 200.0f);
 		m_fAORadius = Limit( m_fAORadius, 0.05f, 10.0f);
 		m_fShadowDistance = Limit( m_fShadowDistance, 30.0f, 400.0f);
 		m_fRockHeight = Limit( m_fRockHeight, 0.1f, 3.0f);
@@ -188,6 +207,9 @@ struct TPOSTFXOPTION
 		m_fSolidRound = Limit( m_fSolidRound, 0.0f, 1.5f);
 		m_fSolidDepth = Limit( m_fSolidDepth, 0.0f, 4.0f);
 		m_fSolidDistance = Limit( m_fSolidDistance, 5.0f, 100.0f);
+		m_fBodyRound = Limit( m_fBodyRound, 0.0f, 1.5f);
+		m_fBodyDistance = Limit( m_fBodyDistance, 5.0f, 100.0f);
+		m_fBodyShine = Limit( m_fBodyShine, 0.0f, 2.0f);
 		m_fLeafLight = Limit( m_fLeafLight, 0.0f, 1.0f);
 		m_fLeafWind = Limit( m_fLeafWind, 0.0f, 2.0f);
 		m_fLeafFull = Limit( m_fLeafFull, 0.0f, 1.0f);
@@ -197,6 +219,8 @@ struct TPOSTFXOPTION
 		m_fWaterMirror = Limit( m_fWaterMirror, 0.0f, 1.5f);
 		m_fWaterFoam = Limit( m_fWaterFoam, 0.0f, 1.0f);
 		m_fSharpen = Limit( m_fSharpen, 0.0f, 1.0f);
+		m_fTone = Limit( m_fTone, 0.0f, 1.5f);
+		m_fBounce = Limit( m_fBounce, 0.0f, 3.0f);
 		m_fParallax = Limit( m_fParallax, 0.0f, 0.5f);
 		m_fGroundShadow = Limit( m_fGroundShadow, 0.0f, 1.0f);
 		m_fBuildingDepth = Limit( m_fBuildingDepth, 0.0f, 0.3f);
@@ -263,6 +287,11 @@ public:
 	// Starts the world picture. FALSE when this GPU can not do it.
 	BOOL Begin( const TWORLDFX& vWORLD, UINT nWidth, UINT nHeight, const NEXTVIEW& vNEXT)
 	{
+		FLOAT fScale = m_vOPT.m_fScale * 0.01f;
+		m_nOutWidth = nWidth;
+		m_nOutHeight = nHeight;
+		nWidth = TMin( UINT(nWidth * fScale + 0.5f), 8192U);
+		nHeight = TMin( UINT(nHeight * fScale + 0.5f), 8192U);
 		if( !Init() || !Resize( nWidth, nHeight) )
 			return FALSE;
 
@@ -280,6 +309,7 @@ public:
 
 		if(!D3DXMatrixInverse( &m_vINVVIEW, NULL, (const D3DXMATRIX *) &m_vWORLD.m_vVIEW))
 			D3DXMatrixIdentity(&m_vINVVIEW);
+		BeginSmooth(vNEXT);
 
 		if(vWORLD.m_bSun)
 			SetLight();
@@ -288,7 +318,7 @@ public:
 
 		if(m_bShadow)
 		{
-			for( int i=0; i<CASCADES; i++)
+			for( int i=0; i<(m_bFarNow ? CASCADES : 1); i++)
 			{
 				m_vSHADOWVIEW[i] = vNEXT( m_hShadowFB, i * SHADOW_SIZE, 0, SHADOW_SIZE, SHADOW_SIZE);
 				bgfx::setViewClear( m_vSHADOWVIEW[i], BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
@@ -296,6 +326,8 @@ public:
 				bgfx::touch(m_vSHADOWVIEW[i]);
 			}
 		}
+		else
+			m_bFarValid = FALSE;
 
 		bgfx::ViewId nView = vNEXT( m_hWorldFB, 0, 0, nWidth, nHeight);
 		bgfx::setViewClear( nView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH | BGFX_CLEAR_STENCIL, 0x000000FF, 1.0f, 0);
@@ -317,19 +349,12 @@ public:
 		FLOAT m_fAlphaRef;
 		uint64_t m_dwPrimitive;				// BGFX_STATE_PT_*
 		FLOAT m_vWIND[4];					// leaf_wind.sh, 0 without
+		D3DXVECTOR3 m_vMOVE;				// added to every world matrix
 	};
 
 	// Submits the vertices and indices bound in bgfx into the shadow map. They stay bound.
 	void SubmitShadow( const TSHADOWDRAW& vDRAW)
 	{
-		// The world matrices are sent each time: the views run one after the other, so what
-		// the draw before sent for another view is not there.
-		static FLOAT vWORLD[MAX_BONES * 12];
-		UINT nWorld = vDRAW.m_nWorld < UINT(MAX_BONES) ? vDRAW.m_nWorld : UINT(MAX_BONES);
-
-		for( UINT i=0; i<nWorld; i++)
-			Rows( vDRAW.m_pWORLD[i], &vWORLD[i * 12], 3);
-
 		int nFirst = 0;
 		const D3DMATRIX& m = vDRAW.m_pWORLD[0];
 
@@ -345,11 +370,24 @@ public:
 			// With a far view many objects lie outside of the far one too.
 			fX = m._41 - m_vCENTER[1].x;
 			fZ = m._43 - m_vCENTER[1].z;
-			if( nFirst && fX * fX + fZ * fZ > (m_vHALF[1] * 1.5f + 60.0f) * (m_vHALF[1] * 1.5f + 60.0f) )
+			if( nFirst && (!m_bFarNow || fX * fX + fZ * fZ > (m_vHALF[1] * 1.5f + 60.0f) * (m_vHALF[1] * 1.5f + 60.0f)) )
 				return;
 		}
 
-		for( int i=nFirst; i<CASCADES; i++)
+		// The world matrices are sent each time: the views run one after the other, so what
+		// the draw before sent for another view is not there.
+		static FLOAT vWORLD[MAX_BONES * 12];
+		UINT nWorld = vDRAW.m_nWorld < UINT(MAX_BONES) ? vDRAW.m_nWorld : UINT(MAX_BONES);
+
+		for( UINT i=0; i<nWorld; i++)
+		{
+			Rows( vDRAW.m_pWORLD[i], &vWORLD[i * 12], 3);
+			vWORLD[i * 12 + 3] += vDRAW.m_vMOVE.x;
+			vWORLD[i * 12 + 7] += vDRAW.m_vMOVE.y;
+			vWORLD[i * 12 + 11] += vDRAW.m_vMOVE.z;
+		}
+
+		for( int i=nFirst; i<(m_bFarNow ? CASCADES : 1); i++)
 		{
 			FLOAT vVS[8] = { vDRAW.m_fBlend, vDRAW.m_fWeights, 0.0f, 0.0f, vDRAW.m_vWIND[0], vDRAW.m_vWIND[1], vDRAW.m_vWIND[2], vDRAW.m_vWIND[3] };
 			FLOAT vTEX[12] = { 0.0f };
@@ -384,13 +422,16 @@ public:
 		Set( &c[16], FLOAT(m_nWidth), FLOAT(m_nHeight), 1.0f / m_nWidth, 1.0f / m_nHeight);
 		Set( &c[20], fFogMode, fFogStart, fFogEnd, fFogDensity);
 
-		if( m_vOPT.m_fAO > 0.0f )
+		SetTone();
+
+		if( m_vOPT.m_fAO > 0.0f || m_vOPT.m_fTone > 0.0f )
 		{
-			FLOAT vAO[4] = { m_vOPT.m_fAORadius, 1.0f, 0.0f, 0.0f };
+			FLOAT vAO[4] = { m_vOPT.m_fAORadius, 1.0f, m_vOPT.m_fTone > 0.0f ? m_vOPT.m_fBounce : 0.0f, 0.0f };
 
 			bgfx::setUniform( m_hAO, vAO);
 			bgfx::setUniform( m_hCAM, m_vCAM, 6);
 			bgfx::setTexture( 0, m_hSDEPTH, m_hDepth, POINT_CLAMP);
+			bgfx::setTexture( 1, m_hSCOLOR, m_hColor, POINT_CLAMP);
 			Pass( vNEXT( m_hAOFB, 0, 0, m_nWidth / 2, m_nHeight / 2), m_hAOPROGRAM, BGFX_STATE_WRITE_RGB);
 		}
 
@@ -417,6 +458,8 @@ public:
 		bgfx::setTexture( 0, m_hSDEPTH, m_hDepth, POINT_CLAMP);
 		bgfx::setTexture( 1, m_hSAO, m_hAOTex, POINT_CLAMP);
 		bgfx::setTexture( 2, m_hSSHADOW, m_hShadowTex);
+		bgfx::setTexture( 3, m_hSBOUNCE, m_hBounceTex, POINT_CLAMP);
+		bgfx::setUniform( m_hTONE, m_vTONE, 3);
 
 		// Debug 1 shows the darkening alone.
 		uint64_t dwBlend = m_vOPT.m_nDebug == 1 ? 0 : BGFX_STATE_BLEND_FUNC( BGFX_STATE_BLEND_DST_COLOR, BGFX_STATE_BLEND_ZERO);
@@ -439,10 +482,12 @@ public:
 			return FALSE;
 
 		Set( &pOut[0], fRelief, bSurface == TWORLDSURFACE_TERRAIN ? m_vOPT.m_fParallax : bBuilding ? m_vOPT.m_fBuildingDepth : 0.0f, m_vOPT.m_fDetail * (bSkin || bGrass ? 0.5f : 1.0f), m_vOPT.m_fTextureSharp);
-		Set( &pOut[4], -m_vSUN.x, -m_vSUN.y, -m_vSUN.z, m_vOPT.m_fMipBias);
-		Set( &pOut[8], 40.0f, 0.0f, bSkin ? m_vOPT.m_fRim * (m_vWORLD.m_bSun ? 1.0f : 0.4f) : 0.0f, 0.0f);
-		Set( &pOut[12], 0.0f, 0.0f, 0.0f, 1.0f);
-		Set( &pOut[16], 0.0f, 0.0f, 0.0f, 0.0f);
+		Set( &pOut[4], -m_vSUN.x, -m_vSUN.y, -m_vSUN.z, m_vOPT.m_fMipBias + TMin( log2f( FLOAT(m_nWidth) / m_nOutWidth), 0.0f));
+		Set( &pOut[8], 40.0f, 0.0f, bSkin ? m_vOPT.m_fRim * (m_vWORLD.m_bSun ? 1.0f : 0.4f) : 0.0f, bSkin && m_vOPT.m_nBodies ? m_vOPT.m_fBodyShine : 0.0f);
+		// Bodies: the horizon and the sky as metal mirrors them. For leaves these are set anew.
+		FLOAT fTone = TMin( m_vOPT.m_fTone, 1.0f);
+		Set( &pOut[12], 0.95f + (m_vAREA.x - 0.95f) * fTone, 0.97f + (m_vAREA.y - 0.97f) * fTone, 0.98f + (m_vAREA.z - 0.98f) * fTone, 1.0f);
+		Set( &pOut[16], 0.42f * (1.0f + (m_vAREA.x - 1.0f) * fTone * 0.6f), 0.55f * (1.0f + (m_vAREA.y - 1.0f) * fTone * 0.6f), 0.78f * (1.0f + (m_vAREA.z - 1.0f) * fTone * 0.6f), 0.0f);
 
 		// Characters stand on the ground, they do not grow out of it.
 		FLOAT vLIGHT[4];
@@ -739,6 +784,66 @@ public:
 
 	bgfx::FrameBufferHandle GetColorFB() { return m_hColorFB; }
 	bgfx::TextureHandle GetNoise() { return m_hNoise; }
+	// Moves a projection by the offset of this picture.
+	void Jitter( D3DXMATRIX *pPROJ)
+	{
+		if( m_bSmooth && pPROJ->_34 == 1.0f )
+		{
+			pPROJ->_31 += 2.0f * m_vOFFSET[0] / m_nWidth;
+			pPROJ->_32 -= 2.0f * m_vOFFSET[1] / m_nHeight;
+		}
+	}
+
+	BOOL IsSmooth() { return m_bSmooth; }
+	UINT GetWidth() { return m_nWidth; }
+	UINT GetHeight() { return m_nHeight; }
+
+	// A rectangle of the screen in the world picture.
+	void ScaleRect( D3DVIEWPORT9 *pRECT)
+	{
+		UINT nX = pRECT->X * m_nWidth / m_nOutWidth;
+		UINT nY = pRECT->Y * m_nHeight / m_nOutHeight;
+		pRECT->Width = (pRECT->X + pRECT->Width) * m_nWidth / m_nOutWidth - nX;
+		pRECT->Height = (pRECT->Y + pRECT->Height) * m_nHeight / m_nOutHeight - nY;
+		pRECT->X = nX;
+		pRECT->Y = nY;
+	}
+
+	// Submits the vertices and indices bound in bgfx into the motion picture: pOLD are the
+	// world matrices of the picture before. They stay bound.
+	void SubmitMotion( const TSHADOWDRAW& vDRAW, const D3DMATRIX *pOLD)
+	{
+		static FLOAT vNOW[MAX_BONES * 12];
+		static FLOAT vOLD[MAX_BONES * 12];
+		UINT nWorld = TMin( vDRAW.m_nWorld, UINT(MAX_BONES));
+		FLOAT vVS[8] = { vDRAW.m_fBlend, vDRAW.m_fWeights };
+		FLOAT vTEX[12] = { 0.0f };
+		FLOAT vPS[4] = { bgfx::isValid(vDRAW.m_hTexture) ? 1.0f : 0.0f, vDRAW.m_fAlphaRef, 0.0f, 0.0f };
+
+		for( UINT i=0; i<nWorld; i++)
+		{
+			Rows( vDRAW.m_pWORLD[i], &vNOW[i * 12], 3);
+			Rows( pOLD[i], &vOLD[i * 12], 3);
+		}
+		if(vDRAW.m_pTexMatrix)
+		{
+			Rows( *vDRAW.m_pTexMatrix, vTEX, 2);
+			vTEX[8] = 1.0f;
+		}
+
+		bgfx::setUniform( m_hSWORLD, vNOW, uint16_t(nWorld * 3));
+		bgfx::setUniform( m_hMWORLD, vOLD, uint16_t(nWorld * 3));
+		bgfx::setUniform( m_hMVIEW, m_vMOVEVIEW, 13);
+		bgfx::setUniform( m_hSVS, vVS, 2);
+		bgfx::setUniform( m_hSTEX, vTEX, 3);
+		bgfx::setUniform( m_hSPS, vPS);
+		if(bgfx::isValid(vDRAW.m_hTexture))
+			bgfx::setTexture( 0, m_hSTEXTURE, vDRAW.m_hTexture, BGFX_SAMPLER_MIP_POINT);
+
+		bgfx::setState( BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | vDRAW.m_dwPrimitive);
+		bgfx::submit( m_nMoveView, m_vMOVEPROGRAM[(vDRAW.m_bB4 ? 2 : 0) + (vDRAW.m_bTex ? 1 : 0)], 0, BGFX_DISCARD_STATE | BGFX_DISCARD_BINDINGS);
+	}
+
 	const D3DXVECTOR3 GetCamera() { return D3DXVECTOR3( m_vINVVIEW._41, m_vINVVIEW._42, m_vINVVIEW._43); }
 
 	BOOL InView( const D3DXVECTOR3& vCENTER, FLOAT fRADIUS)
@@ -858,6 +963,25 @@ public:
 	void End( const NEXTVIEW& vNEXT)
 	{
 		bgfx::FrameBufferHandle hScreen = BGFX_INVALID_HANDLE;
+		bgfx::TextureHandle hPicture = m_hColor;
+
+		if(m_bSmooth)
+		{
+			// The camera may have been set again since the picture began.
+			const D3DMATRIX& p = m_vWORLD.m_vPROJ;
+			Set( &m_vCAM[0], p._11, p._22, p._33, p._43);
+			Set( &m_vCAM[16], FLOAT(m_nWidth), FLOAT(m_nHeight), 1.0f / m_nWidth, 1.0f / m_nHeight);
+			Set( &m_vTAA[16], m_vOFFSET[0], m_vOFFSET[1], 0.1f, m_bHistory ? 1.0f : 0.0f);
+
+			bgfx::setUniform( m_hCAM, m_vCAM, 6);
+			bgfx::setUniform( m_hTAA, m_vTAA, 5);
+			bgfx::setTexture( 0, m_hSCOLOR, m_hColor, POINT_CLAMP);
+			bgfx::setTexture( 1, m_hSDEPTH, m_hDepth, POINT_CLAMP);
+			bgfx::setTexture( 2, m_hSHISTORY, m_vHISTORYTEX[m_nHistory ^ 1], LINEAR_CLAMP);
+			bgfx::setTexture( 3, m_hSMOVE, m_hMoveTex, POINT_CLAMP);
+			Pass( vNEXT( m_vHISTORYFB[m_nHistory], 0, 0, m_nWidth, m_nHeight), m_hTAAPROGRAM, BGFX_STATE_WRITE_RGB);
+			hPicture = m_vHISTORYTEX[m_nHistory];
+		}
 
 		if( m_vOPT.m_fBloom > 0.0f )
 		{
@@ -865,10 +989,10 @@ public:
 			{
 				UINT nW = i ? Level( m_nWidth, i) : m_nWidth;
 				UINT nH = i ? Level( m_nHeight, i) : m_nHeight;
-				FLOAT v[4] = { 1.0f / nW, 1.0f / nH, i ? 0.0f : m_vOPT.m_fBloomThreshold, 0.15f };
+				FLOAT v[4] = { 1.0f / nW, 1.0f / nH, i ? 0.0f : m_vOPT.m_fBloomThreshold * (1.0f + 0.4f * m_vOPT.m_fTone), 0.15f };
 
 				bgfx::setUniform( m_hBLOOM, v);
-				bgfx::setTexture( 0, m_hSCOLOR, i ? m_vBLOOMTEX[i - 1] : m_hColor, LINEAR_CLAMP);
+				bgfx::setTexture( 0, m_hSCOLOR, i ? m_vBLOOMTEX[i - 1] : hPicture, LINEAR_CLAMP);
 				Pass( vNEXT( m_vBLOOMFB[i], 0, 0, Level( m_nWidth, i + 1), Level( m_nHeight, i + 1)), m_hDOWNPROGRAM, BGFX_STATE_WRITE_RGB);
 			}
 
@@ -884,19 +1008,18 @@ public:
 
 		FLOAT vGRADE[8];
 		Set( &vGRADE[0], m_vOPT.m_fBloom / BLOOM_LEVELS * 2.0f, m_vOPT.m_fExposure, m_vOPT.m_fContrast, m_vOPT.m_fSaturation);
-		Set( &vGRADE[4], m_vOPT.m_fWarmth, 0.0f, 0.0f, 0.0f);
+		Set( &vGRADE[4], m_vOPT.m_fWarmth, 0.8f - 0.18f * TMin( m_vOPT.m_fTone, 1.0f), 0.0f, 0.0f);
 
 		bgfx::setUniform( m_hGRADE, vGRADE, 2);
-		bgfx::setTexture( 0, m_hSCOLOR, m_hColor, POINT_CLAMP);
+		bgfx::setTexture( 0, m_hSCOLOR, hPicture, POINT_CLAMP);
 		bgfx::setTexture( 1, m_hSBLOOM, m_vBLOOMTEX[0], LINEAR_CLAMP);
 		Pass( vNEXT( m_hGradeFB, 0, 0, m_nWidth, m_nHeight), m_hGRADEPROGRAM, BGFX_STATE_WRITE_RGB);
 
-		FLOAT vFINAL[4] = { 1.0f / m_nWidth, 1.0f / m_nHeight, m_vOPT.m_nSmoothEdges ? 1.0f : 0.0f, m_vOPT.m_fSharpen };
-
-		bgfx::setUniform( m_hFINAL, vFINAL);
+		FLOAT vFINAL[8] = { 1.0f / m_nWidth, 1.0f / m_nHeight, m_vOPT.m_nSmoothEdges == 1 ? 1.0f : m_bSmooth ? 0.75f : 0.0f, m_bSmooth ? TMin( m_vOPT.m_fSharpen + 0.35f, 1.0f) : m_vOPT.m_fSharpen, 1.0f / m_nOutWidth, 1.0f / m_nOutHeight, FLOAT(m_nWidth) / m_nOutWidth, 0.0f };
+		bgfx::setUniform( m_hFINAL, vFINAL, 2);
 		bgfx::setTexture( 0, m_hSCOLOR, m_hGradeTex, LINEAR_CLAMP);
 		bgfx::setTexture( 1, m_hSDEPTH, m_hDepth, POINT_CLAMP);
-		Pass( vNEXT( hScreen, 0, 0, m_nWidth, m_nHeight), m_hFINALPROGRAM, BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_ALWAYS);
+		Pass( vNEXT( hScreen, 0, 0, m_nOutWidth, m_nOutHeight), m_hFINALPROGRAM, BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_ALWAYS);
 	}
 
 	void Release()
@@ -964,8 +1087,110 @@ private:
 			Set( pOut + j * 4, m.m[0][j], m.m[1][j], m.m[2][j], m.m[3][j]);
 	}
 
+	// Where this picture is drawn a little beside the pixels, and how it lies to the one before.
+	void BeginSmooth( const NEXTVIEW& vNEXT)
+	{
+		DWORD dwNow = GetTickCount();
+		m_bSmooth = m_vOPT.m_nSmoothEdges > 1 && m_vWORLD.m_vPROJ._34 == 1.0f;
+		if(!m_bSmooth)
+		{
+			m_bHistory = FALSE;
+			return;
+		}
+
+		D3DXVECTOR3 vCAM = GetCamera();
+		D3DXMATRIX vTURN = *(const D3DXMATRIX *) &m_vWORLD.m_vVIEW;
+		D3DXMATRIX vPROJ = *(const D3DXMATRIX *) &m_vWORLD.m_vPROJ;
+		vTURN._41 = vTURN._42 = vTURN._43 = 0.0f;
+
+		// Not after a pause, a jump or in a new size.
+		D3DXVECTOR3 vSTEP = vCAM - m_vOLDCAM;
+		m_bHistory = m_bOldView && dwNow - m_dwSmoothTick < 500 && D3DXVec3Length(&vSTEP) < 20.0f;
+		m_dwSmoothTick = dwNow;
+		if(!m_bHistory)
+		{
+			m_vOLDTURN = vTURN;
+			m_vOLDPROJ = vPROJ;
+			m_vOLDCAM = vCAM;
+			vSTEP = D3DXVECTOR3( 0, 0, 0);
+		}
+		m_nHistory ^= 1;
+
+		// Halton's points for 2 and 3: they fill the pixel evenly.
+		m_nPhase = (m_nPhase + 1) % (m_vOPT.m_fScale < 100.0f ? 16 : 8);
+		for( int k=0; k<2; k++)
+		{
+			FLOAT f = 1.0f;
+			FLOAT r = 0.0f;
+			for( int i=m_nPhase + 1; i>0; i/=k + 2)
+			{
+				f /= k + 2;
+				r += f * (i % (k + 2));
+			}
+			m_vOFFSET[k] = r - 0.5f;
+		}
+
+		// Relative to the camera: far from the origin of the map the numbers are too large.
+		D3DXMATRIX vMOVE;
+		D3DXMATRIX vBACK;
+		D3DXMatrixTranslation( &vMOVE, vSTEP.x, vSTEP.y, vSTEP.z);
+		if(!D3DXMatrixInverse( &vBACK, NULL, &vTURN))
+			D3DXMatrixIdentity(&vBACK);
+		D3DXMATRIX vOLD = vMOVE * m_vOLDTURN * m_vOLDPROJ;
+		D3DXMATRIX vJITTER = vPROJ;
+		Jitter(&vJITTER);
+
+		Rows( vTURN * vJITTER, &m_vMOVEVIEW[0], 4);
+		Rows( vTURN * vPROJ, &m_vMOVEVIEW[16], 4);
+		Rows( vOLD, &m_vMOVEVIEW[32], 4);
+		Set( &m_vMOVEVIEW[48], vCAM.x, vCAM.y, vCAM.z, 0.0f);
+		Rows( vBACK * vOLD, &m_vTAA[0], 4);
+
+		m_vOLDTURN = vTURN;
+		m_vOLDPROJ = vPROJ;
+		m_vOLDCAM = vCAM;
+		m_bOldView = TRUE;
+		m_vWORLD.m_vPROJ = vJITTER;
+
+		m_nMoveView = vNEXT( m_hMoveFB, 0, 0, m_nWidth, m_nHeight);
+		bgfx::setViewClear( m_nMoveView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+		bgfx::touch(m_nMoveView);
+	}
+
 	// The two cascades: a small box around the character and a large one, both moved toward
 	// where the camera looks. They move in whole texels, or the edges of the shadows would crawl.
+	// The light of the area: its color is that of the fog, which is that of the far sky.
+	void SetTone()
+	{
+		FLOAT vFOG[4];
+		Color( m_dwFogColor, vFOG);
+		FLOAT fLuma = vFOG[0] * 0.3f + vFOG[1] * 0.59f + vFOG[2] * 0.11f;
+
+		D3DXVECTOR3 vAREA( 1.0f, 1.0f, 1.0f);
+		if( fLuma > 0.03f )
+			for( int i=0; i<3; i++)
+				vAREA[i] = TPOSTFXOPTION::Limit( vFOG[i] / fLuma, 0.6f, 1.5f);
+
+		// Turns slowly at the border of two areas, as the sun does.
+		DWORD dwNow = GetTickCount();
+		m_vAREA += (vAREA - m_vAREA) * (dwNow - m_dwToneTick > 1000 ? 1.0f : TMin( FLOAT(dwNow - m_dwToneTick) * 0.002f, 1.0f));
+		m_dwToneTick = dwNow;
+
+		const FLOAT vSKY[3] = { 0.94f, 0.99f, 1.10f };
+		const FLOAT vGROUND[3] = { 0.98f, 0.89f, 0.76f };
+		const FLOAT vSUN[3] = { 0.60f, 0.50f, 0.33f };
+		FLOAT fSun = m_vWORLD.m_bSun ? 1.0f : 0.0f;
+		for( int i=0; i<3; i++)
+		{
+			// Indoors no sky, only a little less light from below.
+			m_vTONE[i] = fSun ? vSKY[i] * (1.0f + (m_vAREA[i] - 1.0f) * 0.45f) : 1.04f;
+			m_vTONE[4 + i] = vGROUND[i] * (1.0f + (m_vAREA[i] - 1.0f) * 0.25f);
+			m_vTONE[8 + i] = vSUN[i] * fSun;
+		}
+		m_vTONE[3] = m_vOPT.m_fTone;
+		m_vTONE[7] = m_vTONE[11] = 0.0f;
+	}
+
 	void SetLight()
 	{
 		D3DXVECTOR3 vSUN = m_vWORLD.m_vSUN;
@@ -993,6 +1218,17 @@ private:
 		}
 		m_dwSunTick = dwNow;
 
+		// The far cascade is drawn anew every other frame only: in between the old one is read
+		// with the matrices it was drawn with. At once after a jump or a pause.
+		D3DXVECTOR3 vGONE = m_vWORLD.m_vFOCUS - m_vFARFOCUS;
+		m_bFarNow = !m_bFarNow || !m_bFarValid || dwNow - m_dwFarTick > 100 || m_vHALF[1] != m_vOPT.m_fShadowDistance || D3DXVec3Length(&vGONE) > 3.0f;
+		if(m_bFarNow)
+		{
+			m_bFarValid = m_bShadow;
+			m_dwFarTick = dwNow;
+			m_vFARFOCUS = m_vWORLD.m_vFOCUS;
+		}
+
 		m_vHALF[0] = 20.0f;
 		m_vHALF[1] = m_vOPT.m_fShadowDistance;
 
@@ -1009,7 +1245,7 @@ private:
 		D3DXMatrixLookAtLH( &vROT, &vZERO, &m_vSUN, &vUP);
 		D3DXMatrixInverse( &vBACK, NULL, &vROT);
 
-		for( int i=0; i<CASCADES; i++)
+		for( int i=0; i<(m_bFarNow ? CASCADES : 1); i++)
 		{
 			FLOAT fTexel = 2.0f * m_vHALF[i] / SHADOW_SIZE;
 			D3DXVECTOR3 vCENTER = m_vWORLD.m_vFOCUS + vLOOK * (m_vHALF[i] * (i ? 0.35f : 0.55f));
@@ -1092,7 +1328,7 @@ private:
 
 			bgfx::setUniform( m_hGRASS, vGRASS, 5);
 			bgfx::setUniform( m_hGFOG, vFOG, 3);
-			bgfx::setUniform( m_hAPPLY, pAPPLY, 5);
+			bgfx::setUniform( m_hAPPLY, pAPPLY, 5); bgfx::setUniform( m_hTONE, m_vTONE, 3);
 			bgfx::setUniform( m_hLIGHT, pLIGHT, 6);
 			bgfx::setTexture( 2, m_hSSHADOW, m_hShadowTex);
 			bgfx::setVertexBuffer( 0, m_hTuftVB);
@@ -1142,7 +1378,7 @@ private:
 
 			bgfx::setUniform( m_hCOVER, vCOVER, 4);
 			bgfx::setUniform( m_hGFOG, vFOG, 3);
-			bgfx::setUniform( m_hAPPLY, pAPPLY, 5);
+			bgfx::setUniform( m_hAPPLY, pAPPLY, 5); bgfx::setUniform( m_hTONE, m_vTONE, 3);
 			bgfx::setUniform( m_hLIGHT, pLIGHT, 6);
 			bgfx::setTexture( 2, m_hSSHADOW, m_hShadowTex);
 			bgfx::setVertexBuffer( 0, m_hCoverVB);
@@ -1581,9 +1817,16 @@ private:
 		m_hAO = Uniform( "u_pAO", 1);
 		m_hAPPLY = Uniform( "u_pApply", 5);
 		m_hLIGHT = Uniform( "u_pLight", 6);
+		m_hTONE = Uniform( "u_pTone", 3);
+		m_hSBOUNCE = Uniform( "s_pBounce", 1, bgfx::UniformType::Sampler);
 		m_hBLOOM = Uniform( "u_pBloom", 1);
 		m_hGRADE = Uniform( "u_pGrade", 2);
-		m_hFINAL = Uniform( "u_pFinal", 1);
+		m_hFINAL = Uniform( "u_pFinal", 2);
+		m_hTAA = Uniform( "u_pTaa", 5);
+		m_hMWORLD = Uniform( "u_mWorld", MAX_BONES * 3);
+		m_hMVIEW = Uniform( "u_mView", 13);
+		m_hSHISTORY = Uniform( "s_pHistory", 1, bgfx::UniformType::Sampler);
+		m_hSMOVE = Uniform( "s_pMove", 1, bgfx::UniformType::Sampler);
 		m_hWWORLD = Uniform( "u_wWorld", 3);
 		m_hWVP = Uniform( "u_wVP", 4);
 		m_hWWATER = Uniform( "u_wWater", 4);
@@ -1601,6 +1844,11 @@ private:
 		m_hUPPROGRAM = Program( "post_vs", "post_up_fs");
 		m_hGRADEPROGRAM = Program( "post_vs", "post_grade_fs");
 		m_hFINALPROGRAM = Program( "post_vs", "post_final_fs");
+		m_hTAAPROGRAM = Program( "post_vs", "post_taa_fs");
+		m_vMOVEPROGRAM[0] = Program( "post_move_vs_00", "post_move_fs");
+		m_vMOVEPROGRAM[1] = Program( "post_move_vs_01", "post_move_fs");
+		m_vMOVEPROGRAM[2] = Program( "post_move_vs_10", "post_move_fs");
+		m_vMOVEPROGRAM[3] = Program( "post_move_vs_11", "post_move_fs");
 		m_hROCKPROGRAM = Program( "post_rock_vs", "post_rock_fs");
 		m_hWATERPROGRAM = Program( "post_water_vs", "post_water_fs");
 		m_hCOVERPROGRAM = Program( "post_cover_vs", "post_grass_fs");
@@ -1655,8 +1903,17 @@ private:
 		m_vTEXTURE.push_back(m_hCopy);
 		m_hWorldFB = Target( m_hColor, m_hDepth);
 		m_hColorFB = Target(m_hColor);
-		m_hAOTex = Texture( nWidth / 2, nHeight / 2, bgfx::TextureFormat::RG16F);
-		m_hAOFB = Target(m_hAOTex);
+		m_hMoveTex = Texture( nWidth, nHeight, bgfx::TextureFormat::RGBA16F);
+		m_hMoveFB = Target( m_hMoveTex, Texture( nWidth, nHeight, m_nDepthFormat, BGFX_TEXTURE_RT_WRITE_ONLY));
+		for( int i=0; i<2; i++)
+		{
+			m_vHISTORYTEX[i] = Texture( nWidth, nHeight, bgfx::TextureFormat::RGBA16F);
+			m_vHISTORYFB[i] = Target(m_vHISTORYTEX[i]);
+		}
+		m_bOldView = FALSE;
+		m_hAOTex = Texture( nWidth / 2, nHeight / 2, bgfx::TextureFormat::RGBA16F);
+		m_hBounceTex = Texture( nWidth / 2, nHeight / 2, bgfx::TextureFormat::RGBA16F);
+		m_hAOFB = Target( m_hAOTex, m_hBounceTex);
 		m_hMistTex = Texture( nWidth / 2, nHeight / 2, bgfx::TextureFormat::RGBA16F);
 		m_hMistFB = Target(m_hMistTex);
 		m_hGradeTex = Texture( nWidth, nHeight, bgfx::TextureFormat::BGRA8);
@@ -1683,6 +1940,7 @@ private:
 
 	void ReleaseTargets()
 	{
+		m_bFarValid = FALSE;
 		for( size_t i=0; i<m_vTARGET.size(); i++)
 			if(bgfx::isValid(m_vTARGET[i]))
 				bgfx::destroy(m_vTARGET[i]);
@@ -1714,8 +1972,17 @@ private:
 	D3DXMATRIX m_vLIGHTVIEW[CASCADES];
 	D3DXMATRIX m_vLIGHTPROJ[CASCADES];
 	bgfx::ViewId m_vSHADOWVIEW[CASCADES] = {};
+	BOOL m_bFarNow = TRUE;			// the far cascade is drawn in this frame
+	BOOL m_bFarValid = FALSE;
+	DWORD m_dwFarTick = 0;
+	D3DXVECTOR3 m_vFARFOCUS = D3DXVECTOR3( 0, 0, 0);
 	FLOAT m_vCAM[24] = {};
 	FLOAT m_vAPPLY[20] = {};
+	FLOAT m_vTONE[12] = {};
+	D3DXVECTOR3 m_vAREA = D3DXVECTOR3( 1.0f, 1.0f, 1.0f);
+	DWORD m_dwToneTick = 0;
+	bgfx::TextureHandle m_hBounceTex;
+	bgfx::UniformHandle m_hTONE, m_hSBOUNCE;
 	FLOAT m_vLIGHTROW[24] = {};
 	FLOAT m_fTime = 0.0f;
 	BOOL m_bCopied = FALSE;
@@ -1785,6 +2052,27 @@ private:
 
 	UINT m_nWidth = 0;
 	UINT m_nHeight = 0;
+	UINT m_nOutWidth = 1;		// of the screen
+	UINT m_nOutHeight = 1;
+
+	// Smoothing over time.
+	BOOL m_bSmooth = FALSE;
+	BOOL m_bHistory = FALSE;
+	BOOL m_bOldView = FALSE;
+	DWORD m_dwSmoothTick = 0;
+	int m_nHistory = 0;
+	int m_nPhase = 0;
+	FLOAT m_vOFFSET[2] = {};
+	D3DXVECTOR3 m_vOLDCAM = D3DXVECTOR3( 0, 0, 0);
+	D3DXMATRIX m_vOLDTURN;
+	D3DXMATRIX m_vOLDPROJ;
+	FLOAT m_vMOVEVIEW[52] = {};
+	FLOAT m_vTAA[20] = {};
+	bgfx::ViewId m_nMoveView = 0;
+	bgfx::TextureHandle m_hMoveTex, m_vHISTORYTEX[2];
+	bgfx::FrameBufferHandle m_hMoveFB, m_vHISTORYFB[2];
+	bgfx::UniformHandle m_hTAA, m_hMWORLD, m_hMVIEW, m_hSHISTORY, m_hSMOVE;
+	bgfx::ProgramHandle m_hTAAPROGRAM, m_vMOVEPROGRAM[4];
 	bgfx::TextureFormat::Enum m_nDepthFormat = bgfx::TextureFormat::D24S8;
 
 	std::vector<bgfx::ProgramHandle> m_vPROGRAM;

@@ -73,6 +73,7 @@ enc_temp_folder/
 /Game/TClient.exe
 /Game/PoC/
 /Game/PoC64/
+/Game/Data/HD/
 
 # ----- Runtime logs & crash dumps -----
 *.dmp

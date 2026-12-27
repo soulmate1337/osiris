@@ -21,6 +21,7 @@
 #include "TPerfLap.h"
 #include "TString.h"
 #include "TFile.h"
+#include "TClientLog.h"
 
 #ifndef _WIN32
 #define STB_IMAGE_WRITE_STATIC
@@ -773,7 +774,8 @@ namespace
 		BOOL m_bDirty;
 		UINT m_nUpload;
 
-		// For the world effects (GetLook): 0 not looked at, 1 known, 2 known and leaves.
+		// For the world effects (GetLook): 0 not looked at, 1 known, 2 known and leaves,
+		// 3 known and the painted foliage of a closed crown.
 		int m_nLook;
 		FLOAT m_vAVERAGE[3];
 
@@ -1068,6 +1070,7 @@ namespace
 			OutputDebugStringA("\n");
 			Log(pText);
 			Log("\n");
+			TClientLog( "renderer error %d: %s", int(nCode), pText);
 
 			if( nCode != bgfx::Fatal::DebugCheck )
 				abort();
@@ -2143,8 +2146,8 @@ namespace
 			bgfx::dbgTextPrintf( 1, 5, 0x0f, "%s", m_vPERFSHOW.m_vLINE[3]);
 			bgfx::dbgTextPrintf( 1, 6, 0x0f, "%s", m_vPERFSHOW.m_vLINE[4]);
 			if(m_dwWorldFXFrame)
-				bgfx::dbgTextPrintf( 1, 7, m_bWorldFXDone ? 0x0a : 0x0e, "world effects: %s (Pause or Home switches) | shadow draws %u | solid objects %u, rock %u, water %u, waiting %u",
-					m_bWorldFXDone ? m_vPOSTFX.HasShadow() ? "ON with sun shadows" : "ON, no sun here" : "OFF", m_nShadowDraws, m_nRefined, m_nRockDraws, m_nWaterDraws, UINT(m_vWORKER.GetCount()));
+				bgfx::dbgTextPrintf( 1, 7, m_bWorldFXDone ? 0x0a : 0x0e, "world effects: %s (Pause or Home switches) | shadow draws %u | solid objects %u, moving %u, bodies %u, rock %u, water %u, waiting %u",
+					m_bWorldFXDone ? m_vPOSTFX.HasShadow() ? "ON with sun shadows" : "ON, no sun here" : "OFF", m_nShadowDraws, m_nRefined, m_nMovers, m_nBodies, m_nRockDraws, m_nWaterDraws, UINT(m_vWORKER.GetCount()));
 
 			// View 0 is the first one of the frame: make sure the back buffer is cleared even
 			// when the engine draws nothing.
@@ -2168,9 +2171,11 @@ namespace
 			m_nSkipped = 0;
 			m_nShadowDraws = 0;
 			m_nRefined = 0;
+			m_nBodies = 0;
 			m_nRockDraws = 0;
 			m_nWaterDraws = 0;
 			m_nGeoJobs = 0;
+			m_nLooks = 0;
 			m_bWorldFX = FALSE;
 			m_bWorldFXDone = FALSE;
 			m_bShadowCast = TSHADOWCAST_NONE;
@@ -2361,12 +2366,28 @@ namespace
 			m_bWorldMist = FALSE;
 			m_bSurface = TWORLDSURFACE_OBJECT;
 			if(m_bWorldFX)
+			{
 				CheckGeo();
+				m_bCameraDirty = TRUE;
+				BeginMotion();
+			}
 
 			// The world picture's view is open, but only for the whole screen.
 			m_bViewDirty = TRUE;
 
 			return m_bWorldFX;
+		}
+
+		BOOL GetCloakFX( TCLOAKFX *pFX) override
+		{
+			if( !m_bWorldFX || !m_vPOSTFX.m_vOPT.m_nCloaks )
+				return FALSE;
+
+			pFX->m_vCAMERA = m_vPOSTFX.GetCamera();
+			pFX->m_fTime = m_vPOSTFX.GetTime();
+			pFX->m_fWind = m_vPOSTFX.HasSun() ? m_vPOSTFX.m_vOPT.m_fLeafWind : 0.0f;
+
+			return TRUE;
 		}
 
 		BOOL HasShadowFX() override { return m_bWorldFX && m_vPOSTFX.HasShadow(); }
@@ -2411,6 +2432,7 @@ namespace
 				MistWorldFX();
 			m_vPOSTFX.End(GetNextView());
 			m_bWorldFX = FALSE;
+			m_bCameraDirty = TRUE;
 			m_bShadowCast = TSHADOWCAST_NONE;
 			m_bViewDirty = TRUE;
 		}
@@ -2483,6 +2505,7 @@ namespace
 		// The geometry of the world effects (TGeoFX.h): built once by the worker, kept while used.
 		struct TGEOENTRY
 		{
+			FLOAT m_fSize = 0.0f;
 			std::shared_ptr<TGEOMESH> m_pMESH;		// NULL: nothing to draw
 			bgfx::VertexBufferHandle m_hVB = BGFX_INVALID_HANDLE;
 			bgfx::IndexBufferHandle m_hIB = BGFX_INVALID_HANDLE;
@@ -2514,7 +2537,7 @@ namespace
 		void CheckGeo()
 		{
 			const TPOSTFXOPTION& o = m_vPOSTFX.m_vOPT;
-			FLOAT vUSED[4] = { o.m_fRockHeight, o.m_fSolidRound, o.m_fSolidDepth, o.m_fLeafFull };
+			FLOAT vUSED[5] = { o.m_fRockHeight, o.m_fSolidRound, o.m_fSolidDepth, o.m_fLeafFull, o.m_fBodyRound };
 
 			if(memcmp( vUSED, m_vGEOUSED, sizeof(vUSED)))
 			{
@@ -2661,8 +2684,15 @@ namespace
 			const TPOSTFXOPTION& o = m_vPOSTFX.m_vOPT;
 
 			m_pLEAF = NULL;
+			m_bBothSides = FALSE;
+			if( (vLayout.m_dwShader & 3) == 2 )
+			{
+				SetRefinedBody( nType, vLayout, nBase, nStart, nPrims);
+				return;
+			}
+
 			BOOL bLeaf = o.m_nLeaves && m_bWorldFX && m_vRS[D3DRS_ALPHATESTENABLE] && m_vRS[D3DRS_ALPHAREF] && m_pTEXTURE[0] && GetLook((CTTextureBGFX *) m_pTEXTURE[0]) == 2;
-			if( !m_bWorldFX || m_bWorldShaded || (!o.m_nSolid && !bLeaf) || m_bSurface != TWORLDSURFACE_OBJECT || m_bShadowCast == TSHADOWCAST_ONLY ||
+			if( !m_bWorldFX || m_bWorldShaded || m_bSurface != TWORLDSURFACE_OBJECT || m_bShadowCast == TSHADOWCAST_ONLY ||
 				nType != D3DPT_TRIANGLELIST || nPrims > 8000 || vLayout.m_dwShader != ((1 << 2) | (2 << 4)) ||
 				m_vSTREAM[0].m_nStride != sizeof(TGEOVERTEX) || !m_vSTREAM[0].m_pVB || !m_pTEXTURE[0] || m_pRTARGET != m_pBACKBUF ||
 				!m_vRS[D3DRS_ZENABLE] || !m_vRS[D3DRS_ZWRITEENABLE] || ((m_vTSS[0][D3DTSS_TEXTURETRANSFORMFLAGS] & 0xFF) != D3DTTFF_DISABLE && !IsPlain(m_vTEXMAT[0])) )
@@ -2685,13 +2715,21 @@ namespace
 				if( vFIRST[i] >= nVertices )
 					return;
 
+			// Looking at a texture takes a while, so only a few in one frame.
+			CTTextureBGFX *pLOOK = (CTTextureBGFX *) m_pTEXTURE[0];
+			if( o.m_nLeaves && !bLeaf && !pLOOK->m_nLook && !pLOOK->IsTarget() && m_nLooks++ >= 3 )
+				return;
+			BOOL bCrown = !bLeaf && o.m_nLeaves && GetLook(pLOOK) == 3;
+			if( !o.m_nSolid && !bLeaf && !bCrown )
+				return;
+
 			// Far away for sure: most draw calls end here.
 			D3DXVECTOR3 vPOS;
 			D3DXVECTOR3 vCAM = m_vPOSTFX.GetCamera();
 			const D3DXMATRIX& vWORLD = *(const D3DXMATRIX *) &m_vWORLD[0];
 			D3DXVec3TransformCoord( &vPOS, &Vertex(vFIRST[0]).m_vPOS, &vWORLD);
 			vPOS -= vCAM;
-			if( !bLeaf && D3DXVec3Length(&vPOS) > o.m_fSolidDistance + 60.0f )
+			if( !bLeaf && !bCrown && D3DXVec3Length(&vPOS) > o.m_fSolidDistance + 60.0f )
 				return;
 
 			FLOAT fScale = sqrtf( vWORLD._11 * vWORLD._11 + vWORLD._12 * vWORLD._12 + vWORLD._13 * vWORLD._13);
@@ -2701,10 +2739,16 @@ namespace
 			UINT64 qwKEY = 14695981039346656037ull;
 			auto Add = [&]( const void *p, size_t nSize)
 			{
-				for( size_t i=0; i<nSize; i++)
-					qwKEY = (qwKEY ^ ((const BYTE *) p)[i]) * 1099511628211ull;
+				// Eight bytes at once: this runs for most draw calls.
+				for( size_t i=0; i<nSize; i+=8)
+				{
+					UINT64 qw;
+					memcpy( &qw, (const BYTE *) p + i, 8);
+					qwKEY = (qwKEY ^ qw) * 0x9E3779B97F4A7C15ull;
+					qwKEY ^= qwKEY >> 32;
+				}
 			};
-			UINT vID[6] = { UINT(UINT_PTR(m_pTEXTURE[0])), UINT(UINT_PTR(m_vSTREAM[0].m_pVB)), UINT(nBase), nStart, nPrims, bLeaf ? 0U : UINT(fScale * 16.0f + 0.5f) };
+			UINT vID[6] = { UINT(UINT_PTR(m_pTEXTURE[0])), UINT(UINT_PTR(m_vSTREAM[0].m_pVB)), UINT(nBase), nStart, nPrims, bLeaf ? 0U : UINT(fScale * 16.0f + 0.5f) | (bCrown ? 0x40000000U : 0U) };
 			Add( vID, sizeof(vID));
 			for( int i=0; i<3; i++)
 				Add( &Vertex(vFIRST[i]), 32);
@@ -2763,13 +2807,17 @@ namespace
 					pJOB->m_fScale = fScale;
 					pJOB->m_fDepth = o.m_fSolidDepth;
 					pJOB->m_fRound = o.m_fSolidRound;
-					pJOB->m_nMaxTriangles = TMax( 9000U, nPrims * 2);
+					pJOB->m_nMaxTriangles = TMax( bCrown ? 16000U : 9000U, nPrims * 2);
+					pJOB->m_bCrown = bCrown != FALSE;
 					vGEO.m_pMESH = std::make_shared<TGEOMESH>();
 
+					FLOAT fFull = o.m_fLeafFull;
 					std::shared_ptr<TGEOMESH> pMESH = vGEO.m_pMESH;
-					m_vWORKER.Push( [pJOB, pMESH]()
+					m_vWORKER.Push( [pJOB, pMESH, fFull]()
 					{
 						CTRefine::Run( *pJOB, pMESH.get());
+						if(pJOB->m_bCrown)
+							CTCrown::Run( *pJOB, fFull, pMESH.get());
 						pMESH->m_bReady = true;
 					});
 				}
@@ -2780,14 +2828,135 @@ namespace
 			vGEO.m_dwFrame = g_dwFrame;
 			D3DXVec3TransformCoord( &vPOS, &vGEO.m_vCENTER, &vWORLD);
 			vPOS -= vCAM;
-			if(bLeaf)
+			if( bLeaf || bCrown )
 				m_pLEAF = &vGEO;
-			if( D3DXVec3Length(&vPOS) - vGEO.m_fRadius * fScale > (bLeaf ? o.m_fLeafDistance : o.m_fSolidDistance) || !UploadGeo( vGEO, vLayout.m_vLayout) )
+			if( D3DXVec3Length(&vPOS) - vGEO.m_fRadius * fScale > (bLeaf || bCrown ? o.m_fLeafDistance : o.m_fSolidDistance) || !UploadGeo( vGEO, vLayout.m_vLayout) )
+				return;
+
+			// The leaves of a crown are seen from both sides.
+			m_bBothSides = bCrown;
+
+			bgfx::setVertexBuffer( 0, vGEO.m_hVB);
+			bgfx::setIndexBuffer(vGEO.m_hIB);
+			m_nRefined++;
+		}
+
+		// The same for characters, monsters and mounts: only rounder, their faces and folds are
+		// painted. The finer mesh hangs on the same bones.
+		void SetRefinedBody( D3DPRIMITIVETYPE nType, TLAYOUT& vLayout, INT nBase, UINT nStart, UINT nPrims)
+		{
+			const TPOSTFXOPTION& o = m_vPOSTFX.m_vOPT;
+
+			m_fBodySize = 0.0f;
+
+			if( !m_bWorldFX || m_bWorldShaded || !o.m_nBodies || o.m_fBodyRound <= 0.0f || m_bShadowCast == TSHADOWCAST_ONLY ||
+				nType != D3DPT_TRIANGLELIST || !nPrims || nPrims > 12000 || vLayout.m_dwShader != (2 | (1 << 2) | (1 << 4)) || m_pVDECL ||
+				m_vSTREAM[0].m_nStride != sizeof(TSKINVERTEX) || !m_vSTREAM[0].m_pVB || m_pRTARGET != m_pBACKBUF ||
+				!m_vRS[D3DRS_ZENABLE] || !m_vRS[D3DRS_INDEXEDVERTEXBLENDENABLE] || m_vRS[D3DRS_VERTEXBLEND] != D3DVBF_3WEIGHTS )
+				return;
+
+			const std::vector<BYTE>& vVB = m_vSTREAM[0].m_pVB->m_vDATA;
+			const std::vector<BYTE>& vIB = m_pINDEX->m_vDATA;
+			BOOL b32 = m_pINDEX->Is32();
+			UINT nOffset = m_vSTREAM[0].m_nOffset;
+			UINT nVertices = UINT((vVB.size() - nOffset) / sizeof(TSKINVERTEX));
+
+			auto Index = [&]( UINT i) -> UINT
+			{
+				return UINT(nBase) + (b32 ? ((const uint32_t *) &vIB[0])[nStart + i] : ((const uint16_t *) &vIB[0])[nStart + i]);
+			};
+			auto Vertex = [&]( UINT i) -> const TSKINVERTEX& { return *(const TSKINVERTEX *) &vVB[nOffset + i * sizeof(TSKINVERTEX)]; };
+
+			UINT vFIRST[3] = { Index(0), Index(1), Index(nPrims * 3 - 1) };
+			for( int i=0; i<3; i++)
+				if( vFIRST[i] >= nVertices )
+					return;
+
+			const TSKINVERTEX& vONE = Vertex(vFIRST[0]);
+			const D3DXMATRIX& vBONE = *(const D3DXMATRIX *) &m_vWORLD[vONE.m_vSKIN.m_vBONE[0]];
+			D3DXVECTOR3 vPOS;
+			D3DXVec3TransformCoord( &vPOS, &vONE.m_vPOS, &vBONE);
+			vPOS -= m_vPOSTFX.GetCamera();
+			if( D3DXVec3Length(&vPOS) > o.m_fBodyDistance )
+				return;
+
+			// In steps, for bones that grow and shrink while they move.
+			FLOAT fScale = sqrtf( vBONE._11 * vBONE._11 + vBONE._12 * vBONE._12 + vBONE._13 * vBONE._13);
+			if( fScale < 0.0001f || fScale > 1.0e4f )
+				return;
+			int nScale = int(floorf( log2f(fScale) + 0.5f));
+
+			UINT64 qwKEY = 1099511628211ull;
+			auto Add = [&]( const void *p, size_t nSize)
+			{
+				for( size_t i=0; i<nSize; i++)
+					qwKEY = (qwKEY ^ ((const BYTE *) p)[i]) * 1099511628211ull;
+			};
+			UINT vID[5] = { UINT(UINT_PTR(m_vSTREAM[0].m_pVB)), UINT(nBase), nStart, nPrims, UINT(nScale) };
+			Add( vID, sizeof(vID));
+			for( int i=0; i<3; i++)
+				Add( &Vertex(vFIRST[i]), sizeof(TSKINVERTEX));
+
+			MAPGEO::iterator it = m_mapREFINED.find(qwKEY);
+			if( it == m_mapREFINED.end() )
+			{
+				if( m_nGeoJobs >= 6 || m_mapREFINED.size() >= 1500 )
+					return;
+				m_nGeoJobs++;
+
+				TGEOENTRY vGEO;
+				std::shared_ptr<TREFINEJOB> pJOB = std::make_shared<TREFINEJOB>();
+				std::unordered_map<UINT, uint32_t> mapUSED;
+
+				for( UINT i=0; i<nPrims * 3; i++)
+				{
+					UINT n = Index(i);
+					if( n >= nVertices )
+						return;
+					auto vNEW = mapUSED.insert(std::make_pair( n, uint32_t(pJOB->m_vVERTEX.size())));
+					if(vNEW.second)
+					{
+						const TSKINVERTEX& s = Vertex(n);
+						TGEOVERTEX v = { s.m_vPOS, s.m_vNORMAL, { s.m_vUV[0], s.m_vUV[1], 0.0f, 0.0f } };
+						pJOB->m_vVERTEX.push_back(v);
+						pJOB->m_vSKIN.push_back(s.m_vSKIN);
+					}
+					pJOB->m_vINDEX.push_back(vNEW.first->second);
+				}
+
+				pJOB->m_fScale = powf( 2.0f, FLOAT(nScale));
+				pJOB->m_fDepth = 0.0f;
+
+				D3DXVECTOR3 vMIN = pJOB->m_vVERTEX[0].m_vPOS;
+				D3DXVECTOR3 vMAX = vMIN;
+				for( const TGEOVERTEX& v : pJOB->m_vVERTEX)
+				{
+					VecMinimize( &vMIN, &vMIN, &v.m_vPOS);
+					VecMaximize( &vMAX, &vMAX, &v.m_vPOS);
+				}
+				D3DXVECTOR3 vSIZE = vMAX - vMIN;
+				vGEO.m_fSize = D3DXVec3Length(&vSIZE) * pJOB->m_fScale;
+				pJOB->m_fRound = o.m_fBodyRound;
+				vGEO.m_pMESH = std::make_shared<TGEOMESH>();
+
+				std::shared_ptr<TGEOMESH> pMESH = vGEO.m_pMESH;
+				m_vWORKER.Push( [pJOB, pMESH]()
+				{
+					CTRefine::Run( *pJOB, pMESH.get());
+					pMESH->m_bReady = true;
+				});
+				it = m_mapREFINED.insert(std::make_pair( qwKEY, vGEO)).first;
+			}
+
+			TGEOENTRY& vGEO = it->second;
+			if(!UploadGeo( vGEO, vLayout.m_vLayout))
 				return;
 
 			bgfx::setVertexBuffer( 0, vGEO.m_hVB);
 			bgfx::setIndexBuffer(vGEO.m_hIB);
 			m_nRefined++;
+			m_nBodies++;
+			m_fBodySize = vGEO.m_fSize;
 		}
 
 		// What a texture shows, looked at once: its average color, and whether it is leaves (2).
@@ -2838,8 +3007,66 @@ namespace
 			UINT nAll = nWidth * nHeight;
 			if( nSolid * 4 < nAll * 3 && nSolid && nEdge > 7.5f * sqrtf(FLOAT(nAll)) && pTEX->m_vAVERAGE[2] < 0.6f * pTEX->m_vAVERAGE[1] )
 				pTEX->m_nLook = 2;
+			else if( nSolid == nAll && IsFoliage( &vBGRA[0], nWidth, nHeight) )
+				pTEX->m_nLook = 3;
 
 			return pTEX->m_nLook;
+		}
+
+		// Whether an opaque texture is the painted foliage of a crown (the mushroom trees): fine
+		// spots everywhere, the same in both directions, and lit from above. Rock, walls and
+		// earth of the game miss at least one of these.
+		static BOOL IsFoliage( const BYTE *pBGRA, UINT nWidth, UINT nHeight)
+		{
+			if( nWidth != nHeight || nWidth < 128 )
+				return FALSE;
+
+			std::vector<FLOAT> vLIGHT(nWidth * nHeight);
+			for( size_t i=0; i<vLIGHT.size(); i++)
+				vLIGHT[i] = (pBGRA[i * 4 + 2] * 0.3f + pBGRA[i * 4 + 1] * 0.59f + pBGRA[i * 4] * 0.11f) / 255.0f;
+
+			double fAcross = 0.0;
+			double fDown = 0.0;
+			for( UINT y=1; y<nHeight; y++)
+				for( UINT x=1; x<nWidth; x++)
+				{
+					fAcross += fabsf(vLIGHT[y * nWidth + x] - vLIGHT[y * nWidth + x - 1]);
+					fDown += fabsf(vLIGHT[y * nWidth + x] - vLIGHT[(y - 1) * nWidth + x]);
+				}
+
+			// Tiles of 1/32: how much their pixels differ, and how bright rows and columns are.
+			UINT nTile = nWidth / 32;
+			double fSpots = 0.0;
+			double fAll = 0.0;
+			double vROW[8] = {};
+			double vCOLUMN[8] = {};
+			for( UINT ty=0; ty<32; ty++)
+				for( UINT tx=0; tx<32; tx++)
+				{
+					double fSum = 0.0;
+					double fSquare = 0.0;
+					for( UINT y=0; y<nTile; y++)
+						for( UINT x=0; x<nTile; x++)
+						{
+							double f = vLIGHT[(ty * nTile + y) * nWidth + tx * nTile + x];
+							fSum += f;
+							fSquare += f * f;
+						}
+					fSum /= nTile * nTile;
+					fSpots += sqrt(TMax( 0.0f, FLOAT(fSquare / (nTile * nTile) - fSum * fSum)));
+					fAll += fSum;
+					vROW[ty / 4] += fSum;
+					vCOLUMN[tx / 4] += fSum;
+				}
+			if( fAll < 1.0 )
+				return FALSE;
+
+			double fSpread = 0.0;
+			for( int i=0; i<8; i++)
+				fSpread += (vCOLUMN[i] * 8.0 / fAll - 1.0) * (vCOLUMN[i] * 8.0 / fAll - 1.0) / 8.0;
+
+			return fSpots > fAll * 0.17 && fabs(fAcross - fDown) < 0.06 * TMax( FLOAT(fAcross), FLOAT(fDown)) &&
+				vROW[0] + vROW[1] > (vROW[6] + vROW[7]) * 2.1 && fSpread < 0.01;
 		}
 
 		// Whether the draw call to come is water that lies flat. Waterfalls stay the game's.
@@ -3082,7 +3309,7 @@ namespace
 		{
 			if(!m_bWaterView)
 			{
-				GetNextView()( m_vPOSTFX.GetColorFB(), 0, 0, m_pBACKBUF->m_vDESC.Width, m_pBACKBUF->m_vDESC.Height);
+				GetNextView()( m_vPOSTFX.GetColorFB(), 0, 0, m_vPOSTFX.GetWidth(), m_vPOSTFX.GetHeight());
 				m_bWaterView = TRUE;
 			}
 		}
@@ -3184,6 +3411,8 @@ namespace
 
 			// A clear is the start of a new view: bgfx clears a view before its draw calls.
 			// D3DCOLOR is ARGB, bgfx wants RGBA.
+			if( m_bWorldFX && m_pRTARGET == m_pBACKBUF )
+				m_vPOSTFX.ScaleRect(&vRECT);
 			bgfx::ViewId nView = OpenView( vRECT, TRUE, hTarget);
 			bgfx::setViewClear( nView, nFlags, (Color << 8) | (Color >> 24), Z, uint8_t(Stencil));
 			bgfx::touch(nView);
@@ -3431,9 +3660,11 @@ namespace
 				return DrawWater();
 
 			SetRefined( Type, *pLayout, BaseVertexIndex, startIndex, primCount);
+			m_qwMotionKey = ((UINT64(UINT_PTR(m_vSTREAM[0].m_pVB)) * 1099511628211ull ^ UINT64(BaseVertexIndex)) * 1099511628211ull ^ startIndex) * 1099511628211ull ^ primCount;
 			SetDumpStream( BaseVertexIndex + INT(MinVertexIndex), NumVertices, primCount);
 			HRESULT hr = Submit( Type, *pLayout);
 			m_pLEAF = NULL;
+			m_bBothSides = FALSE;
 			return hr;
 		}
 
@@ -3945,7 +4176,7 @@ namespace
 			m_vSTAGEU.m_hUniform = CreateUniform( "u_tStage", 16);
 			m_vPSU.m_hUniform = CreateUniform( "u_tPS", PS_PARAMS);
 			m_vFASTU.m_hUniform = CreateUniform( "u_tFast", 4);
-			m_vRELIEFU.m_hUniform = CreateUniform( "u_tRelief", 7);
+			m_vRELIEFU.m_hUniform = CreateUniform( "u_tRelief", 8);
 			m_hSGROUND = bgfx::createUniform( "s_ground", bgfx::UniformType::Sampler);
 			m_vUNIFORM.push_back(m_hSGROUND);
 			m_hSDETAIL = bgfx::createUniform( "s_detail", bgfx::UniformType::Sampler);
@@ -4192,7 +4423,12 @@ namespace
 			}
 
 			if( !m_bViewOpen || m_bViewDirty )
-				OpenView( m_vVIEWPORT, FALSE, hTarget);
+			{
+				D3DVIEWPORT9 vRECT = m_vVIEWPORT;
+				if( m_bWorldFX && m_pRTARGET == m_pBACKBUF )
+					m_vPOSTFX.ScaleRect(&vRECT);
+				OpenView( vRECT, FALSE, hTarget);
+			}
 
 			return TRUE;
 		}
@@ -4392,7 +4628,10 @@ namespace
 
 			if(m_bCameraDirty)
 			{
-				D3DXMATRIX vVIEWPROJ = D3DXMATRIX(m_vVIEW) * D3DXMATRIX(m_vPROJ);
+				D3DXMATRIX vPROJ = m_vPROJ;
+				if( m_bWorldFX && m_pRTARGET == m_pBACKBUF )
+					m_vPOSTFX.Jitter(&vPROJ);
+				D3DXMATRIX vVIEWPROJ = D3DXMATRIX(m_vVIEW) * vPROJ;
 				FLOAT vMATRIX[16];
 
 				MatrixRows( vVIEWPROJ, vMATRIX, 4);
@@ -4729,7 +4968,9 @@ namespace
 			}
 
 			// A flipped picture turns the winding around.
-			if( m_vRS[D3DRS_CULLMODE] == (m_bFlipY ? D3DCULL_CCW : D3DCULL_CW) )
+			if(m_bBothSides)
+				;
+			else if( m_vRS[D3DRS_CULLMODE] == (m_bFlipY ? D3DCULL_CCW : D3DCULL_CW) )
 				dwState |= BGFX_STATE_CULL_CW;
 			else if( m_vRS[D3DRS_CULLMODE] == (m_bFlipY ? D3DCULL_CW : D3DCULL_CCW) )
 				dwState |= BGFX_STATE_CULL_CCW;
@@ -4878,7 +5119,7 @@ namespace
 
 				pRELIEF[23] = 0.0f;
 				pRELIEF[9] = m_vPOSTFX.m_vOPT.m_fLeafLight;
-				SetVec4( &pRELIEF[12], vCENTER.x, vCENTER.y, vCENTER.z, TMaxF( m_pLEAF->m_fRadius * GetScale(w) * 0.8f, 0.01f));
+				SetVec4( &pRELIEF[12], vCENTER.x, vCENTER.y, vCENTER.z, TMaxF( m_pLEAF->m_fRadius * GetScale(w) * 0.8f, 0.01f) * (((CTTextureBGFX *) m_pTEXTURE[0])->m_nLook == 3 ? -1.0f : 1.0f));
 				SetVec4( &pRELIEF[16], 0.09f * fRand, 0.03f * fRand, -0.06f * fRand, c[1] >= c[0] ? 1.0f : TMaxF( 0.0f, 1.0f - (c[0] - c[1]) / TMaxF( c[0], 0.01f) * 3.0f));
 			}
 
@@ -4904,7 +5145,71 @@ namespace
 			SetVec4( pWIND, m_vPOSTFX.GetTime(), m_vPOSTFX.m_vOPT.m_fLeafWind * TMinF( fHeight * 0.16f, 0.55f), fFoot, 1.0f / fHeight);
 		}
 
-		void SubmitShadow( D3DPRIMITIVETYPE nType, TLAYOUT& vLayout)
+		// What the world matrices of a draw call were in the picture before, to smooth the edges
+		// over time. The game does not tell which thing a draw call belongs to: the one with the
+		// same mesh that was nearest is taken.
+		struct TMOTION
+		{
+			UINT64 m_qwKEY;
+			size_t m_nFirst;
+			UINT m_nCount;
+			bool operator<( const TMOTION& m) const { return m_qwKEY < m.m_qwKEY; }
+		};
+
+		void BeginMotion()
+		{
+			m_vMOTION[1].swap(m_vMOTION[0]);
+			m_vMOTIONMAT[1].swap(m_vMOTIONMAT[0]);
+			m_vMOTION[0].clear();
+			m_vMOTIONMAT[0].clear();
+			std::sort( m_vMOTION[1].begin(), m_vMOTION[1].end());
+			m_qwMotionKey = 0;
+			m_nMovers = 0;
+		}
+
+		// NULL for what stands still, or was not there.
+		const D3DMATRIX *GetMotion( TLAYOUT& vLayout)
+		{
+			UINT64 qwKEY = m_qwMotionKey;
+			m_qwMotionKey = 0;
+			if( !qwKEY || !m_vPOSTFX.IsSmooth() || !m_bWorldFX || m_bWorldShaded || m_pRTARGET != m_pBACKBUF || m_pLEAF ||
+				(vLayout.m_dwShader & 3) == 1 || !m_vRS[D3DRS_ZENABLE] || !m_vRS[D3DRS_ZWRITEENABLE] ||
+				m_bSurface == TWORLDSURFACE_TERRAIN || m_bSurface == TWORLDSURFACE_GRASS )
+				return NULL;
+
+			BOOL bBlend = (vLayout.m_dwShader & 3) == 2 && m_vRS[D3DRS_VERTEXBLEND] != D3DVBF_DISABLE && m_vRS[D3DRS_VERTEXBLEND] != D3DVBF_TWEENING;
+			TMOTION vNEW = { qwKEY, m_vMOTIONMAT[0].size(), bBlend ? (m_vRS[D3DRS_INDEXEDVERTEXBLENDENABLE] ? TMin( m_nWorldCount, UINT(CTPostFX::MAX_BONES)) : 4U) : 1U };
+			m_vMOTION[0].push_back(vNEW);
+			m_vMOTIONMAT[0].insert( m_vMOTIONMAT[0].end(), m_vWORLD, m_vWORLD + vNEW.m_nCount);
+
+			auto vRANGE = std::equal_range( m_vMOTION[1].begin(), m_vMOTION[1].end(), vNEW);
+			const D3DMATRIX *pBEST = NULL;
+			FLOAT fBest = 9.0f;
+			for( auto it = vRANGE.first; it != vRANGE.second; it++)
+			{
+				if( it->m_nCount < vNEW.m_nCount )
+					continue;
+				const D3DMATRIX *pOLD = &m_vMOTIONMAT[1][it->m_nFirst];
+				FLOAT x = pOLD->_41 - m_vWORLD[0]._41;
+				FLOAT y = pOLD->_42 - m_vWORLD[0]._42;
+				FLOAT z = pOLD->_43 - m_vWORLD[0]._43;
+				FLOAT f = x * x + y * y + z * z;
+
+				if( f < fBest )
+				{
+					fBest = f;
+					pBEST = pOLD;
+				}
+			}
+			if( !pBEST || !memcmp( pBEST, m_vWORLD, vNEW.m_nCount * sizeof(D3DMATRIX)) )
+				return NULL;
+
+			m_nMovers++;
+			return pBEST;
+		}
+
+		// Into the shadow map, and with pOLD into the motion picture.
+		void SubmitShadow( D3DPRIMITIVETYPE nType, TLAYOUT& vLayout, BOOL bShadow = TRUE, const D3DMATRIX *pOLD = NULL)
 		{
 			DWORD dwBlend = m_vRS[D3DRS_VERTEXBLEND];
 			uint32_t dwFactor;
@@ -4927,7 +5232,13 @@ namespace
 			vDRAW.m_pTexMatrix = (m_vTSS[0][D3DTSS_TEXTURETRANSFORMFLAGS] & 0xFF) != D3DTTFF_DISABLE ? &m_vTEXMAT[0] : NULL;
 			vDRAW.m_hTexture = BGFX_INVALID_HANDLE;
 			vDRAW.m_fAlphaRef = 0.35f;
+			vDRAW.m_vMOVE = D3DXVECTOR3( 0, 0, 0);
 			GetWind(vDRAW.m_vWIND);
+
+			// The parts of a body lie a few centimeters over each other. Its shadow starts that
+			// much deeper, so a thigh does not leave torn spots on the knee under it.
+			if( vDRAW.m_fBlend > 1.5f && m_vPOSTFX.m_vOPT.m_nBodies )
+				vDRAW.m_vMOVE = m_vPOSTFX.GetSun() * TMinF( TMaxF( m_fBodySize * 0.05f, 0.06f), 0.3f);
 
 			// A crown lets light in: its shadow starts deeper inside, away from the sun, so only
 			// the far side lies in it and not every leaf behind another one.
@@ -4949,6 +5260,10 @@ namespace
 			if( vDRAW.m_bTex && m_vSTAGEBOUND[0] && (m_vRS[D3DRS_ALPHABLENDENABLE] || m_vRS[D3DRS_ALPHATESTENABLE]) )
 				vDRAW.m_hTexture = ((CTTextureBGFX *) m_pTEXTURE[0])->GetHandle();
 
+			if(pOLD)
+				m_vPOSTFX.SubmitMotion( vDRAW, pOLD);
+			if(!bShadow)
+				return;
 			m_vPOSTFX.SubmitShadow(vDRAW);
 			m_nShadowDraws++;
 		}
@@ -4974,7 +5289,7 @@ namespace
 
 			FLOAT vFAST[16];
 			BOOL bFast = GetFastStage(vFAST);
-			FLOAT vRELIEF[28];
+			FLOAT vRELIEF[32];
 			BOOL bRelief = GetRelief( vLayout, vRELIEF);
 			bgfx::ProgramHandle hProgram = GetProgram(vLayout.m_dwShader | (bFast ? PROGRAM_FAST : 0) | (bRelief ? PROGRAM_RELIEF : 0));
 
@@ -5004,7 +5319,8 @@ namespace
 
 			if(bRelief)
 			{
-				SendUniform( m_vRELIEFU, vRELIEF, 7);
+				SetVec4( &vRELIEF[28], m_pTEXTURE[0]->m_fFiner, 0.0f, 0.0f, 0.0f);
+				SendUniform( m_vRELIEFU, vRELIEF, 8);
 				if(bgfx::isValid(m_vPOSTFX.GetGroundMap()))
 					bgfx::setTexture( SHADER_STAGES + 1, m_hSGROUND, m_vPOSTFX.GetGroundMap(), BGFX_SAMPLER_NONE);
 				bgfx::setTexture( SHADER_STAGES, m_hSDETAIL, m_vPOSTFX.GetNoise());
@@ -5020,11 +5336,13 @@ namespace
 
 			bgfx::setState( dwState, dwFactor);
 
-			if(IsCaster(vLayout))
+			BOOL bShadow = IsCaster(vLayout);
+			const D3DMATRIX *pOLD = GetMotion(vLayout);
+			if( bShadow || pOLD )
 			{
 				// Keeps the vertices and indices for the shadow map.
 				bgfx::submit( bgfx::ViewId(m_nView), hProgram, 0, BGFX_DISCARD_STATE | BGFX_DISCARD_BINDINGS);
-				SubmitShadow( nType, vLayout);
+				SubmitShadow( nType, vLayout, bShadow, pOLD);
 				bgfx::discard();
 			}
 			else
@@ -5454,6 +5772,7 @@ namespace
 		BOOL m_bWorldFXDone = FALSE;
 		DWORD m_dwWorldFXFrame = 0;
 		BYTE m_bShadowCast = TSHADOWCAST_NONE;
+		FLOAT m_fBodySize = 0.0f;			// of the body drawn now, 0: not refined
 		UINT m_nShadowDraws = 0;
 		BYTE m_bSurface = TWORLDSURFACE_OBJECT;
 		BOOL m_bWorldShaded = FALSE;
@@ -5462,7 +5781,7 @@ namespace
 		CTGeoWorker m_vWORKER;
 		MAPGEO m_mapREFINED;
 		MAPGEO m_mapROCK;
-		FLOAT m_vGEOUSED[4] = {};
+		FLOAT m_vGEOUSED[5] = {};
 
 		// Of the draw call at hand: the crown its leaves belong to, whether it is water.
 		TGEOENTRY *m_pLEAF = NULL;
@@ -5471,10 +5790,17 @@ namespace
 		std::unordered_map<UINT64, TFALLSHAPE> m_mapFALL;
 		std::vector<TFALLDRAW> m_vFALL;
 		UINT m_nRefined = 0;
+		UINT m_nBodies = 0;
+		UINT m_nMovers = 0;
+		UINT64 m_qwMotionKey = 0;
+		std::vector<TMOTION> m_vMOTION[2];			// this picture and the one before
+		std::vector<D3DMATRIX> m_vMOTIONMAT[2];
 		UINT m_nRockDraws = 0;
 		UINT m_nWaterDraws = 0;
 		D3DCOLOR m_dwDayLight = 0xFFFFFFFF;		// on the terrain
 		UINT m_nGeoJobs = 0;
+		UINT m_nLooks = 0;
+		BOOL m_bBothSides = FALSE;
 		bgfx::VertexLayout m_vROCKLAYOUT;
 		BOOL m_bRockLayout = FALSE;
 

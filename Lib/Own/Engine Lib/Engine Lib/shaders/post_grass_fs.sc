@@ -10,6 +10,7 @@ SAMPLER2DSHADOW(s_pShadow, 2);
 // As in post_apply_fs.sc.
 uniform vec4 u_pApply[5];
 uniform vec4 u_pLight[6];
+uniform vec4 u_pTone[3];
 
 // [0] fog color, fog mode (0 none, 1 exp, 2 exp2, 3 linear)
 // [1] fog start, end, density, -
@@ -33,6 +34,7 @@ void main()
 	else if( u_gFog[0].w > 1.5 ) fFog = exp( -(u_gFog[1].z * fZ) * (u_gFog[1].z * fZ));
 	else if( u_gFog[0].w > 0.5 ) fFog = exp( -u_gFog[1].z * fZ);
 
+	float fSun = 1.0;
 	if( u_pApply[0].y > 0.0 )
 	{
 		float fCascade = 0.0;
@@ -57,8 +59,13 @@ void main()
 		}
 
 		float fFade = 1.0 - smoothstep( u_pApply[0].z, u_pApply[0].w, length( v_world.xz - u_pApply[3].xz));
-		vColor *= mix( vec3( 1.0, 1.0, 1.0), u_pApply[2].xyz, clamp( (1.0 - fLight) * fFade * u_pApply[0].y, 0.0, 1.0));
+		fSun = mix( 1.0, fLight, fFade);
+		vColor *= mix( vec3( 1.0, 1.0, 1.0), u_pApply[2].xyz, clamp( (1.0 - fSun) * u_pApply[0].y, 0.0, 1.0));
 	}
+
+	// The light the flat ground gets there.
+	vec3 vLight = u_pTone[0].xyz + u_pTone[2].xyz * 0.6 * fSun * smoothstep( -0.05, 0.85, u_pApply[1].y);
+	vColor *= mix( vec3( 1.0, 1.0, 1.0), vLight, u_pTone[0].w);
 
 	gl_FragColor = vec4( mix( u_gFog[0].xyz, vColor, fFog), 1.0);
 }

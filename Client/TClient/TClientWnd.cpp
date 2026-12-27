@@ -9,6 +9,7 @@
 #include "TClient.h"
 #include "TClientWnd.h"
 #include "TClientWnd.h"
+#include "TClientLog.h"
 #include "TClientCursors.h"
 #include "TMiniPopupDlg.h"
 #include "SHA1.h"
@@ -394,6 +395,7 @@ void CTClientWnd::OnClose( CTachyonSession *pSession, int nErrorCode)
 
 	BYTE bSVR = m_MainGame.m_bLastSVR = pSESSION->m_bSVR;
 	BYTE bSvrID = pSESSION->m_bSvrID;
+	TClientLog( "connection closed, server kind %d, error %d", int(bSVR), nErrorCode);
 	
 	pSESSION->m_bSVR = SVR_NONE;
 	pSESSION->m_bSvrID = 0;

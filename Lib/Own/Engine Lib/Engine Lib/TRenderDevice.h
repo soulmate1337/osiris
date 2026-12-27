@@ -32,6 +32,10 @@ public:
 	virtual HRESULT UnlockRect( UINT Level) = 0;
 	virtual void GenerateMipSubLevels() = 0;
 
+	// For a texture in place of a coarser one of the game (CT3DTexture::LoadHD): how often its
+	// size was doubled. The relief is made for the coarser one.
+	FLOAT m_fFiner = 0.0f;
+
 protected:
 	virtual ~CTTexture() {}
 };
@@ -81,6 +85,14 @@ struct TWORLDFX
 	BOOL m_bTown;				// a place of peace: hardly any mist
 	FLOAT m_fSand;				// 0 to 1: how much sand the wind carries here
 	FLOAT m_fFog;				// the fog setting of the game: 0 none, 1 as in GraphicsPoC.ini
+};
+
+// What moves the cloaks (TachyonCloak.h).
+struct TCLOAKFX
+{
+	D3DXVECTOR3 m_vCAMERA;
+	FLOAT m_fTime;				// seconds
+	FLOAT m_fWind;				// LeafWind of GraphicsPoC.ini, 0 in houses
 };
 
 // What draw calls do for the shadow map of the world effects.
@@ -220,6 +232,9 @@ public:
 	virtual void SetShadowCast( BYTE bCAST) {}
 	virtual void ShadeWorldFX() {}
 	virtual void EndWorldFX() {}
+
+	// FALSE when cloaks keep the animation of the game (TachyonCloak.h).
+	virtual BOOL GetCloakFX( TCLOAKFX *pFX) { return FALSE; }
 
 	// The air of the world effects: mist, shafts of light. After the water and before the
 	// effects of skills, which stay clear. EndWorldFX does it when it was not called.
