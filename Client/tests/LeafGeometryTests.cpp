@@ -9,6 +9,7 @@
 #include "../../Lib/Own/Engine Lib/Engine Lib/TD3D9.h"
 #include "../../Lib/Own/Engine Lib/Engine Lib/TRenderDevice.h"
 #include "../../Lib/Own/Engine Lib/Engine Lib/TGeoFX.h"
+#include "../../Lib/Own/Engine Lib/Engine Lib/TTreeModel.h"
 
 int main()
 {
@@ -74,4 +75,31 @@ int main()
 	TGEOMESH limited;
 	CTLeaf::Run(job, 1.f, &limited);
 	assert(limited.m_vINDEX.size() == 4 * 3);
+
+	// Both detail levels use the same branch layout and finite unit normals.
+	for( float scale : { 0.f, 1.f } )
+	{
+		size_t budget = 60000;
+		for( bool close : { true, false } )
+		{
+			TGEOMESH trunk, crown;
+			CTTreeModel::Build({0,0,0}, {0,8,0}, {5,3,5}, 42, 1, close, trunk, crown, scale);
+			size_t indices = trunk.m_vINDEX.size() + crown.m_vINDEX.size();
+			assert(indices < budget);
+			budget = indices;
+			for( auto part : { &trunk, &crown } )
+			{
+				assert(part->m_bReady && !part->m_vINDEX.empty());
+				vertices.resize(part->m_vVERTEX.size()/sizeof(TGEOVERTEX));
+				memcpy(vertices.data(), part->m_vVERTEX.data(), part->m_vVERTEX.size());
+				for( auto index : part->m_vINDEX )
+					assert(index < vertices.size());
+				for( auto& v : vertices )
+				{
+					assert(std::isfinite(D3DXVec3LengthSq(&v.m_vPOS)));
+					assert(fabsf(D3DXVec3LengthSq(&v.m_vNORMAL)-1) < 0.001f);
+				}
+			}
+		}
+	}
 }

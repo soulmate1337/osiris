@@ -71,6 +71,7 @@ struct TPOSTFXOPTION
 	int m_nCloaks = 1;
 
 	int m_nLeaves = 1;
+	int m_nTreeModels = 1;
 	FLOAT m_fLeafLight = 1.0f;
 	FLOAT m_fLeafWind = 0.25f;
 	FLOAT m_fLeafFull = 1.0f;
@@ -170,6 +171,7 @@ struct TPOSTFXOPTION
 			{ "CharacterShine", &m_fBodyShine, NULL },
 			{ "CloakPhysics", NULL, &m_nCloaks },
 			{ "Leaves", NULL, &m_nLeaves },
+			{ "TreeModels", NULL, &m_nTreeModels },
 			{ "LeafLight", &m_fLeafLight, NULL },
 			{ "LeafWind", &m_fLeafWind, NULL },
 			{ "LeafFullness", &m_fLeafFull, NULL },
@@ -1332,7 +1334,7 @@ private:
 			bgfx::setUniform( m_hLIGHT, pLIGHT, 6);
 			bgfx::setTexture( 2, m_hSSHADOW, m_hShadowTex);
 			bgfx::setVertexBuffer( 0, m_hTuftVB);
-			bgfx::setIndexBuffer( m_hTuftIB, i ? TUFT_BLADES * 15 : 0, TUFT_BLADES * (i ? 9 : 15));
+			bgfx::setIndexBuffer( m_hTuftIB, i ? TUFT_BLADES * 21 : 0, TUFT_BLADES * (i ? 9 : 21));
 			bgfx::setInstanceDataBuffer(&vIDB);
 			bgfx::setState( BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
 			bgfx::submit( nView, m_hGRASSPROGRAM);
@@ -1551,30 +1553,30 @@ private:
 		Set( p, ((dw >> 16) & 0xFF) / 255.0f, ((dw >> 8) & 0xFF) / 255.0f, (dw & 0xFF) / 255.0f, 0.0f);
 	}
 
-	// A tuft: blades of three segments, 7 vertices each. The simpler one skips the lower joint.
+	// Four curved segments nearby, two in the distance. Both share the same tip.
 	void MakeTuft()
 	{
-		static const FLOAT vHEIGHT[4] = { 0.0f, 0.35f, 0.7f, 1.0f };
-		static const uint16_t vNEAR[15] = { 0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6 };
-		static const uint16_t vFAR[9] = { 0, 1, 4, 4, 1, 5, 4, 5, 6 };
-
+		static const FLOAT vHEIGHT[] = { 0.0f, 0.28f, 0.55f, 0.79f, 1.0f };
 		std::vector<FLOAT> vVB;
 		std::vector<uint16_t> vIB;
-
 		for( int i=0; i<TUFT_BLADES; i++)
-			for( int j=0; j<7; j++)
+			for( int j=0; j<9; j++)
 			{
-				vVB.push_back( j == 6 ? 0.0f : (j & 1) ? 1.0f : -1.0f);
+				vVB.push_back( j == 8 ? 0.0f : (j & 1) ? 1.0f : -1.0f);
 				vVB.push_back(vHEIGHT[j / 2]);
 				vVB.push_back(FLOAT(i));
 			}
-
-		for( int i=0; i<TUFT_BLADES; i++)
-			for( int j=0; j<15; j++)
-				vIB.push_back(uint16_t(i * 7 + vNEAR[j]));
-		for( int i=0; i<TUFT_BLADES; i++)
-			for( int j=0; j<9; j++)
-				vIB.push_back(uint16_t(i * 7 + vFAR[j]));
+		for( int step : { 2, 4 } )
+			for( int i=0; i<TUFT_BLADES; i++)
+				for( int j=0; j<8; j+=step )
+				{
+					int a = i * 9 + j, b = a + step;
+					for( int k : { a, a+1, b } )
+						vIB.push_back(uint16_t(k));
+					if( j + step < 8 )
+						for( int k : { b, a+1, b+1 } )
+							vIB.push_back(uint16_t(k));
+				}
 
 		bgfx::VertexLayout vLAYOUT;
 		vLAYOUT.begin().add( bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();

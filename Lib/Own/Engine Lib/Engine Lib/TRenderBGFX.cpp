@@ -1963,6 +1963,7 @@ namespace
 	}
 
 #include "TGeoFX.h"
+#include "TTreeModel.h"
 #include "TPostFX.h"
 
 	class CTRenderDeviceBGFX : public CTRenderDevice
@@ -2524,12 +2525,133 @@ namespace
 				bgfx::destroy(vGEO.m_hIB);
 		}
 
+		struct Tree
+		{
+			TGEOENTRY wood, crown;
+			DWORD frame = 0;
+			bool valid = false, rejected = false;
+		};
+		std::unordered_map<UINT64, Tree> m_trees;
+		Tree *m_tree = nullptr;
+		LPTTEXTURE m_treeLeaves = nullptr, m_extraBark = nullptr;
+
+		void SetTreeParts(const TTREEPART *parts, FLOAT distance, FLOAT scale) override
+		{
+			m_tree = nullptr;
+			const auto& opt = m_vPOSTFX.m_vOPT;
+			if( !parts || !m_bWorldFX || m_bWorldShaded || !opt.m_nLeaves || !opt.m_nTreeModels ||
+				m_bSurface != TWORLDSURFACE_OBJECT || distance > opt.m_fLeafDistance || scale <= 0 )
+				return;
+
+			for( int i=0; i<2; ++i )
+			{
+				auto tex = (CTTextureBGFX*)parts[i].texture;
+				if( !tex->m_nLook && m_nLooks++ >= 3 )
+					return;
+				GetLook(tex);
+			}
+			int a = ((CTTextureBGFX*)parts[0].texture)->m_nLook;
+			int b = ((CTTextureBGFX*)parts[1].texture)->m_nLook;
+			if( !((a == 1 && b >= 2) || (b == 1 && a >= 2)) )
+				return;
+			if( parts[2].texture && a != 2 ) return;
+			const auto& bark = parts[a == 1 ? 0 : 1];
+			const auto& leaf = parts[a == 1 ? 1 : 0];
+			bool close = distance < 42;
+			UINT64 key = close ? 17 : 31;
+			auto mix = [&](UINT64 n) { key = (key ^ n)*1099511628211ULL; };
+			for( auto p : { &bark, &leaf } )
+			{
+				mix(UINT_PTR(p->texture));
+				mix(UINT_PTR(p->vertices));
+				mix(UINT_PTR(p->indices));
+				mix(p->indexCount);
+			}
+			mix(UINT_PTR(parts[2].indices));
+			mix(UINT(scale*16));
+			if( m_trees.size() >= 256 && !m_trees.count(key) )
+				return;
+			Tree& tree = m_trees[key];
+			tree.frame = g_dwFrame;
+			if( tree.rejected ) return;
+			if( !tree.valid )
+			{
+				if( m_nGeoJobs >= 3 || m_vWORKER.GetCount() > 64 )
+					return;
+				struct Bounds { D3DXVECTOR3 lo, hi; };
+				auto bounds = [](const TTREEPART& p, Bounds& box)
+				{
+					for( DWORD j=0; j<p.indexCount; ++j )
+					{
+						if( p.indices[j] >= p.count ) return false;
+						D3DXVECTOR3 v;
+						memcpy(&v, p.vertices + p.indices[j]*sizeof(TGEOVERTEX), sizeof(v));
+						if(!j) box.lo = box.hi = v;
+						VecMinimize(&box.lo, &box.lo, &v);
+						VecMaximize(&box.hi, &box.hi, &v);
+					}
+					return p.indexCount > 0;
+				};
+				Bounds w, l;
+				if( !bounds(bark,w) || !bounds(leaf,l) )
+					return;
+				if( parts[2].texture )
+				{
+					Bounds extra;
+					if( !bounds(parts[2], extra) ) return;
+					VecMinimize(&w.lo, &w.lo, &extra.lo);
+					VecMaximize(&w.hi, &w.hi, &extra.hi);
+				}
+				auto extent = (l.hi-l.lo)*0.5f;
+				auto centre = (l.hi+l.lo)*0.5f;
+				auto foot = (w.lo+w.hi)*0.5f;
+				foot.y = w.lo.y;
+				float h = l.hi.y-foot.y;
+				// Reject shrubs, vines, wall decorations and off-centre groups of trees.
+				if( h*scale < 3 || extent.y < h*0.10f || extent.y > h*0.47f ||
+					TMin(extent.x,extent.z) < h*0.14f || TMax(extent.x,extent.z) > h ||
+					w.hi.y < l.lo.y || w.hi.y > l.hi.y || fabsf(centre.x-foot.x) > extent.x*0.52f ||
+					fabsf(centre.z-foot.z) > extent.z*0.52f )
+				{
+					// Negative result, cached like the meshes.
+					tree.rejected = true;
+					return;
+				}
+				++m_nGeoJobs;
+				tree.valid = true;
+				tree.crown.m_vCENTER = centre;
+				tree.crown.m_fRadius = D3DXVec3Length(&extent);
+				auto wood = tree.wood.m_pMESH = std::make_shared<TGEOMESH>();
+				auto leaves = tree.crown.m_pMESH = std::make_shared<TGEOMESH>();
+				UINT seed = leaf.indexCount*7919u + bark.indexCount;
+				float full = opt.m_fLeafFull;
+				m_vWORKER.Push([=]() {
+					CTTreeModel::Build(foot, centre, extent, seed, full, close, *wood, *leaves, a == 3 || b == 3 ? scale : 0);
+				});
+			}
+			if( !tree.valid ) return;
+			auto& layout = GetLayout(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX2, sizeof(TGEOVERTEX));
+			if( UploadGeo(tree.wood, layout.m_vLayout) && UploadGeo(tree.crown, layout.m_vLayout) )
+			{
+				m_tree = &tree;
+				m_treeLeaves = leaf.texture;
+				m_extraBark = parts[2].texture;
+			}
+		}
+
 		void ClearGeo()
 		{
 			for( auto& it : m_mapREFINED)
 				FreeGeo(it.second);
 			for( auto& it : m_mapROCK)
 				FreeGeo(it.second);
+			for( auto& it : m_trees )
+			{
+				FreeGeo(it.second.wood);
+				FreeGeo(it.second.crown);
+			}
+			m_trees.clear();
+			m_tree = nullptr;
 			m_mapREFINED.clear();
 			m_mapROCK.clear();
 		}
@@ -2548,6 +2670,14 @@ namespace
 
 			if( g_dwFrame % 256 )
 				return;
+			for( auto it=m_trees.begin(); it!=m_trees.end(); )
+				if( g_dwFrame - it->second.frame > 600 )
+				{
+					FreeGeo(it->second.wood);
+					FreeGeo(it->second.crown);
+					it = m_trees.erase(it);
+				}
+				else ++it;
 			for( MAPGEO *pMAP : { &m_mapREFINED, &m_mapROCK })
 				for( MAPGEO::iterator it = pMAP->begin(); it != pMAP->end(); )
 					if( g_dwFrame - it->second.m_dwFrame > (pMAP->size() > 400 ? 120U : 3000U) )
@@ -2689,6 +2819,18 @@ namespace
 			if( (vLayout.m_dwShader & 3) == 2 )
 			{
 				SetRefinedBody( nType, vLayout, nBase, nStart, nPrims);
+				return;
+			}
+
+			if( m_tree && nType == D3DPT_TRIANGLELIST && vLayout.m_dwShader == ((1 << 2) | (2 << 4)) )
+			{
+				bool leaves = m_pTEXTURE[0] == m_treeLeaves;
+				auto& geo = leaves ? m_tree->crown : m_tree->wood;
+				m_pLEAF = leaves ? &geo : nullptr;
+				++m_nRefined;
+				m_bBothSides = TRUE;
+				bgfx::setVertexBuffer(0, geo.m_hVB);
+				bgfx::setIndexBuffer(geo.m_hIB);
 				return;
 			}
 
@@ -3611,6 +3753,8 @@ namespace
 
 		HRESULT DrawIndexedPrimitive( D3DPRIMITIVETYPE Type, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) override
 		{
+			if( m_tree && m_extraBark && m_pTEXTURE[0] == m_extraBark )
+				return D3D_OK;
 			CTPerfZone vZone(DrawZone());
 			UINT nCount = GetVertexCount( Type, primCount);
 

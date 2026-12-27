@@ -423,7 +423,7 @@ public:
 		return fSum;
 	}
 
-	static void Run( const TREFINEJOB& J, FLOAT fFull, TGEOMESH *pOut)
+	static void Run( const TREFINEJOB& J, FLOAT fFull, TGEOMESH *pOut, UINT limit = MAXLEAVES)
 	{
 		size_t nFaces = pOut->m_vINDEX.size() / 3;
 		size_t nVerts = pOut->m_vVERTEX.size() / sizeof(TGEOVERTEX);
@@ -452,6 +452,7 @@ public:
 		// Small crowns have small leaves; the giants larger ones, or they would need too many.
 		FLOAT fSize = TMax( TMax( 0.13f, TMin( 0.30f, sqrtf(FLOAT(fArea)) * 0.021f)), sqrtf( FLOAT(fArea) * 2.4f * fFull / MAXLEAVES));
 		FLOAT fDensity = 2.4f * fFull / (fSize * fSize);
+		fDensity = TMin(fDensity, limit / FLOAT(fArea));
 		FLOAT fOwed = 0.0f;
 		UINT nSeed = 4711U;
 		auto Rand = [&]() { nSeed = nSeed * 1664525U + 1013904223U; return FLOAT(nSeed >> 16) / 65535.0f; };
@@ -833,7 +834,7 @@ private:
 
 		// Edges that are sharp in the model are worn off a little, as far as the mesh is fine
 		// enough to show it.
-		FLOAT fWorn = TMin( J.m_fRound, 1.0f) * TMax( 0.0f, TMin( 1.0f, 1.0f - (fEdge - 0.06f) / 0.12f));
+		FLOAT fWorn = TMin( J.m_fRound, 1.0f) * TMax( 0.0f, TMin( 1.0f, 1.0f - (fEdge - 0.06f) / 0.20f));
 		FLOAT fBevel = TMin( fEdge * 0.3f, 0.02f) / J.m_fScale * fWorn;
 
 		FLOAT fLump = CTCrown::GetLump(fWorldArea);
@@ -870,7 +871,7 @@ private:
 			D3DXVec3Normalize( &vFLAT, &s.m_vFLAT);
 			D3DXVec3Normalize( &vBUMP, &s.m_vBUMP);
 			D3DXVec3Normalize( &vOUT[i].m_vNORMAL, &vOUT[i].m_vNORMAL);
-			vOUT[i].m_vNORMAL += (vBUMP - vFLAT) * 1.2f;
+			vOUT[i].m_vNORMAL += (vBUMP - vFLAT) * (bSkin ? 1.2f : 0.85f);
 			if( s.m_bBevel && !s.m_bFixed )
 			{
 				D3DXVECTOR3 vROUND;
@@ -1295,7 +1296,7 @@ struct TROCKVERTEX
 class CTRock
 {
 public:
-	enum { TILES = TROCK_TILES, STEPS = 5, SIDE = TILES * STEPS };
+	enum { TILES = TROCK_TILES, STEPS = 6, SIDE = TILES * STEPS };
 
 	static DWORD Hash( int x, int y, int z, int n)
 	{

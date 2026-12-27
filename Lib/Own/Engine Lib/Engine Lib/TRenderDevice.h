@@ -149,6 +149,15 @@ struct TROCKCORNER
 #define TMIST_SIZE		64
 #define TMIST_STEP		8
 
+struct TTREEPART
+{
+	LPTTEXTURE texture;
+	const BYTE *vertices;
+	DWORD count;
+	const WORD *indices;
+	DWORD indexCount;
+};
+
 class CTRenderDevice
 {
 public:
@@ -246,6 +255,7 @@ public:
 	virtual DWORD GetMistArea( D3DXVECTOR3 *pCENTER) { return 0; }
 	virtual void SetMist( int nX, int nZ, const FLOAT *pDATA) {}
 	virtual void SetWorldSurface( BYTE bSURFACE) {}
+	virtual void SetTreeParts( const TTREEPART *parts, FLOAT distance, FLOAT scale) {}
 
 	// The grass of the world effects. GetGrassArea is FALSE when none is wanted, else where
 	// it grows and how many tufts a square unit holds. AddGrass takes a round patch sorted by

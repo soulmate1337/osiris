@@ -1880,6 +1880,52 @@ void CTachyonObject::Render(CD3DDevice *pDevice, CD3DCamera *pCamera, BYTE bNoBl
 		}
 	}
 
+	// Pair static trunk and crown materials so wood and foliage can switch together.
+	auto TryTree = [&]() -> bool
+	{
+		if( m_nVS != VS_MESHVERTEX || m_OBJ.m_mapDRAW.size() > 3 || fDIST > 180.0f )
+			return false;
+		size_t total = 0;
+		for( const auto& group : m_OBJ.m_mapDRAW )
+			total += group.second->size();
+		if( total < 2 || total > 3 )
+			return false;
+		TTREEPART parts[3] = {};
+		int cutout = -1;
+		int count = 0;
+		for( const auto& group : m_OBJ.m_mapDRAW )
+			for( auto part : *group.second )
+			{
+				auto mesh = part->m_pMESH;
+				auto tex = part->m_pTEX;
+				if( mesh->m_dwNodeCount || !mesh->m_pDATA || !mesh->m_pDATA->m_pVB ||
+					!mesh->m_pMESH || part->m_dwIndex >= mesh->m_dwMeshCount || mesh->m_pMESH[part->m_dwIndex].empty() ||
+					tex->m_bType[0] != TT_TEX || !tex->m_pTEX[0] || tex->m_pTEX[0]->GetTextureCount() != 1 )
+					return false;
+				auto info = mesh->m_pMESH[part->m_dwIndex][0];
+				if( info->m_vIB.size() != 1 || !info->m_vIB[0]->m_pIB || !info->m_vIB[0]->m_dwCount )
+					return false;
+				if( tex->m_bMinAlpha ) cutout = count;
+				parts[count++] = { tex->m_pTEX[0]->GetTexture(), mesh->m_pDATA->m_pVB,
+					mesh->m_pDATA->m_dwCount, info->m_vIB[0]->m_pIB, info->m_vIB[0]->m_dwCount };
+			}
+		// Some trees split the trunk into two equal strips with different bark.
+		if( count == 3 )
+		{
+			if( cutout < 0 || !parts[2].texture ) return false;
+			std::swap(parts[0], parts[cutout]);
+			if( parts[1].indexCount != parts[2].indexCount || parts[1].vertices != parts[2].vertices ||
+				parts[2].texture == parts[0].texture || parts[2].texture == parts[1].texture )
+				return false;
+		}
+		if( !parts[0].texture || !parts[1].texture || parts[0].texture == parts[1].texture )
+			return false;
+		D3DXVECTOR3 axis(m_vPosition._11, m_vPosition._12, m_vPosition._13);
+		pDevice->m_pDevice->SetTreeParts(parts, fDIST, D3DXVec3Length(&axis));
+		return true;
+	};
+	bool treePair = TryTree();
+
 	for( it = m_OBJ.m_mapDRAW.begin(); it != m_OBJ.m_mapDRAW.end(); it++)
 	{
 		VECTOROBJPART *pDRAW = (*it).second;
@@ -2088,6 +2134,9 @@ void CTachyonObject::Render(CD3DDevice *pDevice, CD3DCamera *pCamera, BYTE bNoBl
 			}
 		}
 	}
+
+	if(treePair)
+		pDevice->m_pDevice->SetTreeParts(NULL, 0, 0);
 
 	MAPOBJECT::iterator itOBJ;
 	for( itOBJ = m_mapEQUIP.begin(); itOBJ != m_mapEQUIP.end(); itOBJ++)
