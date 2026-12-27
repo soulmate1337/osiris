@@ -44,8 +44,10 @@ CTClientMAP::CTClientMAP()
 	m_bSHADOW = 0x60;
 
 	m_fTSCALE = TMINIMAP_INIT_SCALE / powf( TMINIMAP_SCALE_FACTOR, TMINIMAP_SCALE_COUNT);
-	m_nTCellX = -(TDRAWCELL_WIDTH / 2 + 1);
-	m_nTCellZ = -(TDRAWCELL_WIDTH / 2 + 1);
+	m_nTCellX = -(TFARCELL_WIDTH / 2 + 1);
+	m_nTCellZ = -(TFARCELL_WIDTH / 2 + 1);
+	m_bFarPENDING = FALSE;
+	m_dwFarFRAME = 0;
 
 	m_pTLOADJOINT = NULL;
 	m_pMAP = NULL;
@@ -78,19 +80,24 @@ CTClientMAP::CTClientMAP()
 		m_vUNIT[i] = FALSE;
 	}
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 	{
 		m_vTOBJ[i].m_vTOBJ.clear();
+		m_vTSMALL[i].m_vTOBJ.clear();
 		m_vTNPC[i].m_vTOBJ.clear();
 		m_vTSFX[i].m_vTSFX.clear();
 		m_vTSND[i].m_vTSND.clear();
 
 		m_vTOBJ[i].m_wCount = 0;
+		m_vTSMALL[i].m_wCount = 0;
 		m_vTNPC[i].m_wCount = 0;
+		m_vTSFX[i].m_wCount = 0;
 		m_vTSND[i].m_wCount = 0;
 
 		m_vTCELL[i] = 0xFFFF;
 		m_vLOCK[i] = FALSE;
+		m_vNEAR[i] = FALSE;
+		m_vFARTICK[i] = 0;
 	}
 
 	m_vNEWQUESTOBJ.clear();
@@ -107,6 +114,7 @@ CTClientMAP::CTClientMAP()
 	m_mapTWATER.clear();
 	m_mapTLAVA.clear();
 	m_vTDRAWGATE.clear();
+	m_vTSHADOWOBJ.clear();
 	m_vTCOLLNPC.clear();
 }
 
@@ -137,12 +145,18 @@ CTClientMAP::~CTClientMAP()
 		m_vUNIT[i] = FALSE;
 	}
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 	{
 		while(!m_vTOBJ[i].m_vTOBJ.empty())
 		{
 			delete m_vTOBJ[i].m_vTOBJ.back();
 			m_vTOBJ[i].m_vTOBJ.pop_back();
+		}
+
+		while(!m_vTSMALL[i].m_vTOBJ.empty())
+		{
+			delete m_vTSMALL[i].m_vTOBJ.back();
+			m_vTSMALL[i].m_vTOBJ.pop_back();
 		}
 
 		while(!m_vTNPC[i].m_vTOBJ.empty())
@@ -195,16 +209,10 @@ void CTClientMAP::ReleaseMAP()
 		m_vDRAWOBJ[i].clear();
 	}
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 	{
-		ClearMAPOBJ(
-			&m_vTOBJ[i],
-			&m_vTNPC[i],
-			&m_vTSFX[i],
-			&m_vTSND[i]);
-
+		ClearFarCELL( WORD(i), FALSE);
 		m_vTCELL[i] = 0xFFFF;
-		m_vLOCK[i] = FALSE;
 	}
 
 	if(m_pMAP)
@@ -225,6 +233,7 @@ void CTClientMAP::ReleaseMAP()
 	m_mapTCOLLOBJ.clear();
 	m_mapTWATER.clear();
 	m_vTDRAWGATE.clear();
+	m_vTSHADOWOBJ.clear();
 	m_vTCOLLNPC.clear();
 
 	m_mapTLOADEDNPC.clear();
@@ -233,8 +242,10 @@ void CTClientMAP::ReleaseMAP()
 	m_mapTNpc.clear();
 	m_mapTBsp.clear();
 
-	m_nTCellX = -(TDRAWCELL_WIDTH / 2 + 1);
-	m_nTCellZ = -(TDRAWCELL_WIDTH / 2 + 1);
+	m_nTCellX = -(TFARCELL_WIDTH / 2 + 1);
+	m_nTCellZ = -(TFARCELL_WIDTH / 2 + 1);
+	m_bFarPENDING = FALSE;
+	m_dwFarFRAME = 0;
 
 	m_nUnitCellX = -2;
 	m_nUnitCellZ = -2;
@@ -901,6 +912,8 @@ void CTClientMAP::LoadMAPOBJ( CD3DDevice *pDevice,
 								fSight);
 							pINST->m_dwInstID = (*itOBJ).first;
 
+							pINST->m_bFarView = IsLargeOBJ((*itOBJ).second);
+
 							if( pINST->m_bCollisionType == TCOLLISION_POLY )
 								pINST->InitCollision();
 						}
@@ -980,8 +993,6 @@ void CTClientMAP::LoadMAPOBJ( CD3DDevice *pDevice,
 							  LPTSFXBLOCK pTSFX,
 							  LPTSNDBLOCK pTSND)
 {
-	FLOAT fUnitLength = FLOAT(m_pMAP->m_nUnitLength * m_pMAP->m_nTileLength);
-	MAPMAPOBJ::iterator itTOBJ;
 	
 	if (!CTClientGame::IsInBRMap() || (CTClientGame::IsInBRMap() && (m_wMapID < 700 || m_wMapID > 712)))
 	{
@@ -1070,38 +1081,7 @@ void CTClientMAP::LoadMAPOBJ( CD3DDevice *pDevice,
 	}
 	}
 
-	for( itTOBJ = pTMAPOBJ->begin(); itTOBJ != pTMAPOBJ->end(); itTOBJ++)
-	{
-		if( pTOBJ->m_wCount >= WORD(pTOBJ->m_vTOBJ.size()) )
-			pTOBJ->m_vTOBJ.push_back(new CTClientObject());
-		CTClientObject *pINST = (CTClientObject *) pTOBJ->m_vTOBJ[pTOBJ->m_wCount];
-
-		pINST->ReleaseData();
-		pTOBJ->m_wCount++;
-		pINST->InitOBJ( pDevice, (*itTOBJ).second);
-
-		pINST->m_bCollisionType = pINST->GetAttrINT(ID_COLLISION_TYPE);
-		pINST->m_bCamCollision = pINST->GetAttrINT(ID_CAM_COLLISION);
-		pINST->m_dwID = pINST->GetAttrINT(ID_MAP_ID);
-		pINST->m_bType = pINST->GetAttrINT(ID_OBJ_TYPE);
-		pINST->m_bForceDraw = BYTE(pINST->GetAttrINT(ID_FORCE_DRAW));
-		pINST->m_bHouseMesh = BYTE(pINST->GetAttrINT(ID_HOUSE_MESH));
-		pINST->m_dwHouseID = DWORD(pINST->GetAttrINT(ID_HOUSE_ID));
-		pINST->m_bLastDraw = BYTE(pINST->GetAttrINT(ID_LAST_DRAW));
-
-		pINST->InitSIZE(
-			(*itTOBJ).second->m_vSCALE.x * pINST->GetAttrFLOAT(ID_SIZE_X),
-			(*itTOBJ).second->m_vSCALE.y * pINST->GetAttrFLOAT(ID_SIZE_Y),
-			(*itTOBJ).second->m_vSCALE.z * pINST->GetAttrFLOAT(ID_SIZE_Z),
-			(*itTOBJ).second->m_vSCALE.y * pINST->GetAttrFLOAT(ID_DEPTH),
-			max( (*itTOBJ).second->m_vSCALE.x, max(
-			(*itTOBJ).second->m_vSCALE.y,
-			(*itTOBJ).second->m_vSCALE.z)) * pINST->GetAttrFLOAT(ID_SIGHT));
-		pINST->m_dwInstID = (*itTOBJ).first;
-
-		if( pINST->m_bCollisionType == TCOLLISION_POLY )
-			pINST->InitCollision();
-	}
+	LoadMAPOBJ( pDevice, pTMAPOBJ, pTOBJ, FALSE);
 
 	for(int i=0; i<INT(pTMAPSFX->size()); i++)
 	{
@@ -1169,6 +1149,99 @@ void CTClientMAP::LoadMAPOBJ( CD3DDevice *pDevice,
 	}
 }
 
+// Part of the map and large enough to be seen from afar. Not what is inside a house.
+BYTE CTClientMAP::IsLargeOBJ( LPMAPOBJ pMAPOBJ)
+{
+	switch(GetAttrINT( pMAPOBJ, ID_OBJ_TYPE))
+	{
+	case OT_BSP			: return TRUE;
+	case OT_COLLISION	:
+	case OT_PATHWALL	:
+	case OT_WATER		:
+	case OT_LAVA		: return FALSE;
+	}
+
+	if( GetAttrINT( pMAPOBJ, ID_HOUSE_ID) && !BYTE(GetAttrINT( pMAPOBJ, ID_HOUSE_MESH)) )
+		return FALSE;
+
+	// As CTClientObjBase::InitSIZE has it.
+	FLOAT fSizeY = pMAPOBJ->m_vSCALE.y * GetAttrFLOAT( pMAPOBJ, ID_SIZE_Y);
+	FLOAT fRadius = max(
+		pMAPOBJ->m_vSCALE.x * GetAttrFLOAT( pMAPOBJ, ID_SIZE_X),
+		pMAPOBJ->m_vSCALE.z * GetAttrFLOAT( pMAPOBJ, ID_SIZE_Z));
+
+	if( GetAttrINT( pMAPOBJ, ID_COLLISION_TYPE) != TCOLLISION_CYLINDER )
+		fRadius *= 1.5f;
+
+	return max( fSizeY, fRadius) >= THICULL_BOUND ? TRUE : FALSE;
+}
+
+void CTClientMAP::LoadMAPOBJ( CD3DDevice *pDevice,
+							  LPMAPMAPOBJ pTMAPOBJ,
+							  LPTOBJBLOCK pTOBJ,
+							  BYTE bLARGE)
+{
+	MAPMAPOBJ::iterator itTOBJ;
+
+	for( itTOBJ = pTMAPOBJ->begin(); itTOBJ != pTMAPOBJ->end(); itTOBJ++)
+	{
+		if( IsLargeOBJ((*itTOBJ).second) != bLARGE )
+			continue;
+
+		if( pTOBJ->m_wCount >= WORD(pTOBJ->m_vTOBJ.size()) )
+			pTOBJ->m_vTOBJ.push_back(new CTClientObject());
+		CTClientObject *pINST = (CTClientObject *) pTOBJ->m_vTOBJ[pTOBJ->m_wCount];
+
+		pINST->ReleaseData();
+		pTOBJ->m_wCount++;
+		pINST->InitOBJ( pDevice, (*itTOBJ).second);
+
+		pINST->m_bCollisionType = pINST->GetAttrINT(ID_COLLISION_TYPE);
+		pINST->m_bCamCollision = pINST->GetAttrINT(ID_CAM_COLLISION);
+		pINST->m_dwID = pINST->GetAttrINT(ID_MAP_ID);
+		pINST->m_bType = pINST->GetAttrINT(ID_OBJ_TYPE);
+		pINST->m_bForceDraw = BYTE(pINST->GetAttrINT(ID_FORCE_DRAW));
+		pINST->m_bHouseMesh = BYTE(pINST->GetAttrINT(ID_HOUSE_MESH));
+		pINST->m_dwHouseID = DWORD(pINST->GetAttrINT(ID_HOUSE_ID));
+		pINST->m_bLastDraw = BYTE(pINST->GetAttrINT(ID_LAST_DRAW));
+
+		pINST->InitSIZE(
+			(*itTOBJ).second->m_vSCALE.x * pINST->GetAttrFLOAT(ID_SIZE_X),
+			(*itTOBJ).second->m_vSCALE.y * pINST->GetAttrFLOAT(ID_SIZE_Y),
+			(*itTOBJ).second->m_vSCALE.z * pINST->GetAttrFLOAT(ID_SIZE_Z),
+			(*itTOBJ).second->m_vSCALE.y * pINST->GetAttrFLOAT(ID_DEPTH),
+			max( (*itTOBJ).second->m_vSCALE.x, max(
+			(*itTOBJ).second->m_vSCALE.y,
+			(*itTOBJ).second->m_vSCALE.z)) * pINST->GetAttrFLOAT(ID_SIGHT));
+		pINST->m_dwInstID = (*itTOBJ).first;
+		pINST->m_bFarView = bLARGE;
+
+		if( pINST->m_bCollisionType == TCOLLISION_POLY )
+			pINST->InitCollision();
+	}
+}
+
+void CTClientMAP::ClearFarCELL( WORD wCELL,
+							    BYTE bNearONLY)
+{
+	ClearMAPOBJ(
+		&m_vTSMALL[wCELL],
+		&m_vTNPC[wCELL],
+		&m_vTSFX[wCELL],
+		&m_vTSND[wCELL]);
+	m_vNEAR[wCELL] = FALSE;
+
+	if(!bNearONLY)
+	{
+		for( WORD i=0; i<m_vTOBJ[wCELL].m_wCount; i++)
+			m_vTOBJ[wCELL].m_vTOBJ[i]->Release();
+
+		m_vTOBJ[wCELL].m_wCount = 0;
+		m_vFARTICK[wCELL] = 0;
+		m_vLOCK[wCELL] = FALSE;
+	}
+}
+
 void CTClientMAP::ClearMAPOBJ( LPTOBJBLOCK pTOBJ,
 							   LPTOBJBLOCK pTNPC,
 							   LPTSFXBLOCK pTSFX,
@@ -1218,122 +1291,192 @@ void CTClientMAP::ClearMAPOBJ( LPTOBJBLOCK pTOBJ,
 	pTSND->m_wCount = 0;
 }
 
+// The cells around the camera's target: TDRAWCELL_WIDTH along a side with all they have, and
+// with a view distance a circle of more with only the large objects. These are loaded nearest
+// first and a few at a time.
 void CTClientMAP::CheckMAPOBJ( CD3DDevice *pDevice,
 							   LPD3DXVECTOR3 pPOS,
-							   BYTE bUPDATE)
+							   BYTE bUPDATE,
+							   BYTE bLoadNOW)
 {
-	int nTCellX = INT(pPOS->x / TOBJCELL_LENGTH) - TDRAWCELL_WIDTH / 2;
-	int nTCellZ = INT(pPOS->z / TOBJCELL_LENGTH) - TDRAWCELL_WIDTH / 2;
+	static WORD vORDER[TFARCELL_COUNT] = {0};
+	static FLOAT fPrevVIEW = 0.0f;
 
-	if( nTCellX != m_nTCellX ||
-		nTCellZ != m_nTCellZ ||
-		bUPDATE )
+	int nTCellX = INT(pPOS->x / TOBJCELL_LENGTH) - TFARCELL_WIDTH / 2;
+	int nTCellZ = INT(pPOS->z / TOBJCELL_LENGTH) - TFARCELL_WIDTH / 2;
+	BYTE bMOVE = nTCellX != m_nTCellX || nTCellZ != m_nTCellZ ? TRUE : FALSE;
+
+	if( fPrevVIEW != CTClientObjBase::m_fViewDIST )
+	{
+		fPrevVIEW = CTClientObjBase::m_fViewDIST;
+		m_bFarPENDING = TRUE;
+	}
+
+	for( int i=0; i<9; i++)
+		if(m_pMAP->m_bUPDATE[i])
+			m_bFarPENDING = TRUE;
+
+	if( bMOVE || bUPDATE || m_bFarPENDING )
 	{
 		FLOAT fUnitLength = FLOAT(m_pMAP->m_nUnitLength * m_pMAP->m_nTileLength);
+		FLOAT fFAR = CTClientObjBase::m_fViewDIST / TOBJCELL_LENGTH;
+		DWORD dwSTART = GetTickCount();
+		DWORD dwLIMIT = bLoadNOW ? TFARLOAD_TICKNOW : TFARLOAD_TICK;
+		int nFREE = 0;
 
-		if( nTCellX != m_nTCellX ||
-			nTCellZ != m_nTCellZ )
+		if(!vORDER[0])
 		{
-			WORD vTCELL[TDRAWCELL_COUNT];
+			for( WORD i=0; i<TFARCELL_COUNT; i++)
+				vORDER[i] = i;
 
-			for( WORD i=0; i<TDRAWCELL_COUNT; i++)
+			std::sort( vORDER, vORDER + TFARCELL_COUNT, []( WORD a, WORD b)
 			{
-				vTCELL[i] = m_vTCELL[i];
-				m_vTCELL[i] = 0xFFFF;
-				m_vLOCK[i] = FALSE;
-			}
+				int nA = GetFarDIST(a);
+				int nB = GetFarDIST(b);
 
-			for(auto i=0; i<TDRAWCELL_COUNT; i++)
+				return nA != nB ? nA < nB : a < b;
+			});
+		}
+		m_bFarPENDING = FALSE;
+
+		if(bMOVE)
+		{
+			static WORD vTCELL[TFARCELL_COUNT];
+
+			memcpy( vTCELL, m_vTCELL, sizeof(vTCELL));
+			memset( m_vTCELL, 0xFF, sizeof(m_vTCELL));
+
+			for( int i=0; i<TFARCELL_COUNT; i++)
 				if( vTCELL[i] != 0xFFFF )
 				{
-					int nLocalX = m_nTCellX + i % TDRAWCELL_WIDTH - nTCellX;
-					int nLocalZ = m_nTCellZ + i / TDRAWCELL_WIDTH - nTCellZ;
+					int nLocalX = m_nTCellX + i % TFARCELL_WIDTH - nTCellX;
+					int nLocalZ = m_nTCellZ + i / TFARCELL_WIDTH - nTCellZ;
 
-					if( nLocalX < 0 || nLocalX > TDRAWCELL_WIDTH - 1 ||
-						nLocalZ < 0 || nLocalZ > TDRAWCELL_WIDTH - 1 )
-					{
-						ClearMAPOBJ(
-							&m_vTOBJ[vTCELL[i]],
-							&m_vTNPC[vTCELL[i]],
-							&m_vTSFX[vTCELL[i]],
-							&m_vTSND[vTCELL[i]]);
-					}
+					if( nLocalX < 0 || nLocalX > TFARCELL_WIDTH - 1 ||
+						nLocalZ < 0 || nLocalZ > TFARCELL_WIDTH - 1 )
+						ClearFarCELL( vTCELL[i], FALSE);
 					else
-					{
-						WORD wIndex = nLocalZ * TDRAWCELL_WIDTH + nLocalX;
-
-						m_vTCELL[wIndex] = vTCELL[i];
-						m_vLOCK[vTCELL[i]] = TRUE;
-					}
+						m_vTCELL[nLocalZ * TFARCELL_WIDTH + nLocalX] = vTCELL[i];
 				}
 
 			m_nTCellX = nTCellX;
 			m_nTCellZ = nTCellZ;
 		}
 
-		for( WORD i=0; i<TDRAWCELL_COUNT; i++)
+		for( int k=0; k<TFARCELL_COUNT; k++)
 		{
-			FLOAT fPosX = FLOAT(nTCellX + i % TDRAWCELL_WIDTH) * TOBJCELL_LENGTH;
-			FLOAT fPosZ = FLOAT(nTCellZ + i / TDRAWCELL_WIDTH) * TOBJCELL_LENGTH;
+			int i = vORDER[k];
+			int nX = i % TFARCELL_WIDTH;
+			int nZ = i / TFARCELL_WIDTH;
+			FLOAT fDIST = sqrtf(FLOAT(GetFarDIST(WORD(i))));
+
+			BYTE bNEAR = abs(nX - TFARCELL_WIDTH / 2) <= TDRAWCELL_WIDTH / 2 &&
+				abs(nZ - TFARCELL_WIDTH / 2) <= TDRAWCELL_WIDTH / 2 ? TRUE : FALSE;
+			WORD wCELL = m_vTCELL[i];
+
+			if( wCELL != 0xFFFF && !bNEAR )
+			{
+				if( fDIST > fFAR + 1.5f )
+				{
+					ClearFarCELL( wCELL, FALSE);
+					m_vTCELL[i] = 0xFFFF;
+					continue;
+				}
+
+				if(m_vNEAR[wCELL])
+					ClearFarCELL( wCELL, TRUE);
+			}
+
+			if( wCELL == 0xFFFF && !bNEAR && fDIST > fFAR )
+				continue;
+
+			FLOAT fPosX = FLOAT(nTCellX + nX) * TOBJCELL_LENGTH;
+			FLOAT fPosZ = FLOAT(nTCellZ + nZ) * TOBJCELL_LENGTH;
 
 			int nUnitX = INT(fPosX / fUnitLength) - m_pMAP->m_nUnitX;
 			int nUnitZ = INT(fPosZ / fUnitLength) - m_pMAP->m_nUnitZ;
 
-			if( nUnitX >= 0 && nUnitX < 3 &&
-				nUnitZ >= 0 && nUnitZ < 3 )
+			if( nUnitX < 0 || nUnitX > 2 || nUnitZ < 0 || nUnitZ > 2 )
+				continue;
+
+			BYTE bIndex = nUnitZ * 3 + nUnitX;
+
+			if(!IsValidLoadUNIT( m_pTLOADJOINT, INT(bIndex)))
 			{
-				BYTE bIndex = nUnitZ * 3 + nUnitX;
-
-				if( m_vTCELL[i] == 0xFFFF && m_pMAP->m_pUNIT[bIndex] && IsValidLoadUNIT( m_pTLOADJOINT, INT(bIndex)) )
+				if( wCELL != 0xFFFF )
 				{
-					FLOAT fLocalX = fPosX - FLOAT(nUnitX + m_pMAP->m_nUnitX) * fUnitLength;
-					FLOAT fLocalZ = fPosZ - FLOAT(nUnitZ + m_pMAP->m_nUnitZ) * fUnitLength;
-
-					int nLocalX = INT(fLocalX / TOBJCELL_LENGTH);
-					int nLocalZ = INT(fLocalZ / TOBJCELL_LENGTH);
-
-					if( 0 <= nLocalX && nLocalX < TOBJCELL_WIDTH &&
-						0 <= nLocalZ && nLocalZ < TOBJCELL_WIDTH )
-					{
-						int nIndex = nLocalZ * TOBJCELL_WIDTH + nLocalX;
-
-						for( WORD j=0; j<TDRAWCELL_COUNT; j++)
-							if(!m_vLOCK[j])
-							{
-								m_vLOCK[j] = TRUE;
-								m_vTCELL[i] = j;
-
-								LoadMAPOBJ(
-									pDevice,
-									&m_vTMAPNPC[m_pMAP->m_bUNIT[bIndex]][nIndex],
-									&m_mapTMAPOBJ[m_pMAP->m_bUNIT[bIndex]][nIndex],
-									&m_vTMAPSFX[m_pMAP->m_bUNIT[bIndex]][nIndex],
-									&m_vTMAPSND[m_pMAP->m_bUNIT[bIndex]][nIndex],
-									&m_vTOBJ[j],
-									&m_vTNPC[j],
-									&m_vTSFX[j],
-									&m_vTSND[j]);
-
-								break;
-							}
-					}
-				}
-				else if( m_vTCELL[i] != 0xFFFF && !IsValidLoadUNIT( m_pTLOADJOINT, INT(bIndex)) )
-				{
-					ClearMAPOBJ(
-						&m_vTOBJ[m_vTCELL[i]],
-						&m_vTNPC[m_vTCELL[i]],
-						&m_vTSFX[m_vTCELL[i]],
-						&m_vTSND[m_vTCELL[i]]);
-
-					m_vLOCK[m_vTCELL[i]] = FALSE;
+					ClearFarCELL( wCELL, FALSE);
 					m_vTCELL[i] = 0xFFFF;
 				}
+				continue;
+			}
+
+			if( !m_pMAP->m_pUNIT[bIndex] || (wCELL != 0xFFFF && (!bNEAR || m_vNEAR[wCELL])) )
+				continue;
+
+			int nLocalX = INT((fPosX - FLOAT(nUnitX + m_pMAP->m_nUnitX) * fUnitLength) / TOBJCELL_LENGTH);
+			int nLocalZ = INT((fPosZ - FLOAT(nUnitZ + m_pMAP->m_nUnitZ) * fUnitLength) / TOBJCELL_LENGTH);
+
+			if( fPosX < 0.0f || nLocalX < 0 || nLocalX >= TOBJCELL_WIDTH ||
+				fPosZ < 0.0f || nLocalZ < 0 || nLocalZ >= TOBJCELL_WIDTH )
+				continue;
+
+			int nIndex = nLocalZ * TOBJCELL_WIDTH + nLocalX;
+			BYTE bUNIT = m_pMAP->m_bUNIT[bIndex];
+
+			if( wCELL == 0xFFFF )
+			{
+				if( !bNEAR && !m_mapTMAPOBJ[bUNIT][nIndex].empty() && GetTickCount() - dwSTART >= dwLIMIT )
+				{
+					m_bFarPENDING = TRUE;
+					break;
+				}
+
+				while( nFREE < TFARCELL_COUNT && m_vLOCK[nFREE] )
+					nFREE++;
+
+				if( nFREE >= TFARCELL_COUNT )
+					break;
+
+				wCELL = WORD(nFREE);
+				m_vLOCK[wCELL] = TRUE;
+				m_vNEAR[wCELL] = FALSE;
+				m_vTCELL[i] = wCELL;
+
+				LoadMAPOBJ(
+					pDevice,
+					&m_mapTMAPOBJ[bUNIT][nIndex],
+					&m_vTOBJ[wCELL],
+					TRUE);
+			}
+
+			if(bNEAR)
+			{
+				m_vNEAR[wCELL] = TRUE;
+
+				LoadMAPOBJ(
+					pDevice,
+					&m_vTMAPNPC[bUNIT][nIndex],
+					&m_mapTMAPOBJ[bUNIT][nIndex],
+					&m_vTMAPSFX[bUNIT][nIndex],
+					&m_vTMAPSND[bUNIT][nIndex],
+					&m_vTSMALL[wCELL],
+					&m_vTNPC[wCELL],
+					&m_vTSFX[wCELL],
+					&m_vTSND[wCELL]);
 			}
 		}
 	}
 
 	CheckUNIT(bUPDATE);
+}
+
+int CTClientMAP::GetFarDIST( WORD wINDEX)
+{
+	int nX = wINDEX % TFARCELL_WIDTH - TFARCELL_WIDTH / 2;
+	int nZ = wINDEX / TFARCELL_WIDTH - TFARCELL_WIDTH / 2;
+
+	return nX * nX + nZ * nZ;
 }
 
 void CTClientMAP::CheckUNIT( BYTE bUPDATE)
@@ -1390,10 +1533,10 @@ int CTClientMAP::GetTDRAWCELL( FLOAT fPosX,
 	int nLocalX = INT(fPosX / TOBJCELL_LENGTH) - m_nTCellX;
 	int nLocalZ = INT(fPosZ / TOBJCELL_LENGTH) - m_nTCellZ;
 
-	if( 0 <= nLocalX && nLocalX < TDRAWCELL_WIDTH &&
-		0 <= nLocalZ && nLocalZ < TDRAWCELL_WIDTH )
+	if( 0 <= nLocalX && nLocalX < TFARCELL_WIDTH &&
+		0 <= nLocalZ && nLocalZ < TFARCELL_WIDTH )
 	{
-		int nIndex = nLocalZ * TDRAWCELL_WIDTH + nLocalX;
+		int nIndex = nLocalZ * TFARCELL_WIDTH + nLocalX;
 
 		if( m_vTCELL[nIndex] != 0xFFFF && m_vLOCK[m_vTCELL[nIndex]] )
 			return m_vTCELL[nIndex];
@@ -2407,7 +2550,7 @@ void CTClientMAP::ResetTMINIMAP( LPTTEXTURE pTARGET,
 		}
 	}
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 	{
 		if(!m_vLOCK[i])
 			continue;
@@ -2603,7 +2746,7 @@ void CTClientMAP::ResetTMINIMAP( LPTTEXTURE pTARGET,
 		++itor_ball;
 	}
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 	{
 		if(!m_vLOCK[i])
 			continue;
@@ -2977,6 +3120,10 @@ void CTClientMAP::ResetTMAP( CD3DDevice *pDevice,
  BYTE bUPDATE = FALSE;
  BYTE bInit = FALSE;
 
+ // The draw distance of the settings.
+ // Not at a tournament: there every object counts as visible.
+ CTClientObjBase::m_fViewDIST = m_wMapID / 100 == 5 ? 0.0f : CTClientGame::GetViewDistance();
+
  for( BYTE i=0; i<9; i++)
   if(m_pMAP->m_bUPDATE[i])
   {
@@ -3007,7 +3154,8 @@ void CTClientMAP::ResetTMAP( CD3DDevice *pDevice,
  CheckMAPOBJ(
   pDevice,
   &pCamera->m_vTarget,
-  bUPDATE);
+  bUPDATE,
+  bLoadNOW);
 
  ResetVisibleOBJ( pDevice, pCamera, dwTick);
 }
@@ -3361,6 +3509,26 @@ LPTMAPJOINT CTClientMAP::GetTLoadJOINT( int nPosX,
 			nPosX % nUnitLength,
 			nPosZ % nUnitLength);
 
+		// With a far view the next lands are there before the way to them is reached.
+		int nVIEW = INT(CTClientObjBase::m_fViewDIST);
+		if( nVIEW > 0 )
+		{
+			static TMAPJOINT vJOINT[256];
+			BYTE bJOINT = 0;
+
+			for( int i=0; i<INT(pVTMAPJOINT->size()); i++)
+			{
+				CRect rect((*pVTMAPJOINT)[i]->m_vRECT);
+				rect.InflateRect( nVIEW, nVIEW);
+
+				if(rect.PtInRect(point))
+					bJOINT |= (*pVTMAPJOINT)[i]->m_bJOINT;
+			}
+			vJOINT[bJOINT].m_bJOINT = bJOINT;
+
+			return bJOINT ? &vJOINT[bJOINT] : NULL;
+		}
+
 		for( int i=0; i<INT(pVTMAPJOINT->size()); i++)
 			if( (*pVTMAPJOINT)[i]->m_bJOINT && (*pVTMAPJOINT)[i]->m_vRECT.PtInRect(point) )
 				return (*pVTMAPJOINT)[i];
@@ -3409,10 +3577,11 @@ void CTClientMAP::ResetVisibleOBJ( CD3DDevice *pDevice,
 	m_mapTLAVA.clear();
 
 	m_vTDRAWGATE.clear();
+	m_vTSHADOWOBJ.clear();
 	m_vTCOLLNPC.clear();
 	m_vDRAWBSP.clear();
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 		if(m_vLOCK[i])
 		{
 			for( WORD j=0; j<m_vTOBJ[i].m_wCount; j++)
@@ -3421,11 +3590,21 @@ void CTClientMAP::ResetVisibleOBJ( CD3DDevice *pDevice,
 					pDevice,
 					m_vTOBJ[i].m_vTOBJ[j],
 					pCamera,
+					dwTick,
+					m_vNEAR[i]);
+			}
+
+			for( WORD j=0; j<m_vTSMALL[i].m_wCount; j++)
+			{
+				ResetVisibleOBJ(
+					pDevice,
+					m_vTSMALL[i].m_vTOBJ[j],
+					pCamera,
 					dwTick);
 			}
 		}
 
-	for(auto i=0; i<TDRAWCELL_COUNT; i++)
+	for(auto i=0; i<TFARCELL_COUNT; i++)
 		if(m_vLOCK[i])
 		{
 			for( WORD j=0; j<m_vTNPC[i].m_wCount; j++)
@@ -3479,7 +3658,8 @@ void CTClientMAP::ResetVisibleOBJ( CD3DDevice *pDevice,
 void CTClientMAP::ResetVisibleOBJ( CD3DDevice *pDevice,
 								   CTClientObjBase *pTOBJ,
 								   CTClientCAM *pCamera,
-								   DWORD dwTick)
+								   DWORD dwTick,
+								   BYTE bNEAR)
 {
 	if( !pTOBJ || (pTOBJ->m_bType != OT_WATER && pTOBJ->m_bType != OT_LAVA) && (pTOBJ->m_bDETAILLevel > CTClientGame::GetMapDETAILOption()) )
 	{
@@ -3505,7 +3685,7 @@ void CTClientMAP::ResetVisibleOBJ( CD3DDevice *pDevice,
 				ResetPVS( (*finder).second, pCamera);
 		}
 
-		if( pTOBJ->m_bType != OT_GATE && pTOBJ->m_bType != OT_NPC &&
+		if( bNEAR && pTOBJ->m_bType != OT_GATE && pTOBJ->m_bType != OT_NPC &&
 			pTOBJ->m_dwInstID && (
 			pTOBJ->m_bCollisionType != TCOLLISION_NONE || (
 			pTOBJ->m_bType == OT_COLLISION &&
@@ -3545,7 +3725,13 @@ void CTClientMAP::ResetVisibleOBJ( CD3DDevice *pDevice,
 					m_vDRAWOBJ[nIndex].push_back(pTOBJ);
 				}
 				else if( pTOBJ->m_bType != OT_COLLISION && pTOBJ->m_bType != OT_PATHWALL )
+				{
 					pTOBJ->CalcRender(pDevice);
+
+					// Out of the picture, but near enough to cast a shadow into it.
+					if( pTOBJ->m_bAlpha >= ALPHA_MAX && pTOBJ->m_fCamDIST - pTOBJ->m_fSight < TSHADOWOBJ_DIST )
+						m_vTSHADOWOBJ.push_back(pTOBJ);
+				}
 			}
 		}
 	}
@@ -3563,7 +3749,7 @@ BYTE CTClientMAP::IsDrawOBJ( CTClientObjBase *pTOBJ,
 	{
 	case OT_COLLISION	: return FALSE;
 	default				:
-		if( pTOBJ->m_fCamDIST - pTOBJ->m_fSight < CTClientObjBase::m_fCamDist )
+		if( pTOBJ->m_fCamDIST - pTOBJ->m_fSight < (pTOBJ->m_bFarView ? max( CTClientObjBase::m_fCamDist, CTClientObjBase::m_fViewDIST + TALPHA_DIST) : CTClientObjBase::m_fCamDist) )
 			return TRUE;
 
 		break;
@@ -3981,16 +4167,32 @@ void CTClientMAP::CalcMAPOBJ( CD3DDevice *pDevice,
 	CTClientGame* pGame = CTClientGame::GetInstance();
 	MAPTGATE::iterator itTGATE;
 
-	for( WORD i=0; i<TDRAWCELL_COUNT; i++)
+	m_dwFarFRAME++;
+	for( WORD i=0; i<TFARCELL_COUNT; i++)
 		if(m_vLOCK[i])
-			for( WORD j=0; j<m_vTOBJ[i].m_wCount; j++)
+		{
+			m_vFARTICK[i] += dwTick;
+
+			// Far ones move every fourth time.
+			if( m_vNEAR[i] || !((m_dwFarFRAME + i) & 3) )
 			{
-				m_vTOBJ[i].m_vTOBJ[j]->m_bSFX = bSFX;
-				m_vTOBJ[i].m_vTOBJ[j]->CalcTick( pDevice->m_pDevice, dwTick);
+				for( WORD j=0; j<m_vTOBJ[i].m_wCount; j++)
+				{
+					m_vTOBJ[i].m_vTOBJ[j]->m_bSFX = bSFX;
+					m_vTOBJ[i].m_vTOBJ[j]->CalcTick( pDevice->m_pDevice, m_vFARTICK[i]);
+				}
+				m_vFARTICK[i] = 0;
 			}
 
+			for( WORD j=0; j<m_vTSMALL[i].m_wCount; j++)
+			{
+				m_vTSMALL[i].m_vTOBJ[j]->m_bSFX = bSFX;
+				m_vTSMALL[i].m_vTOBJ[j]->CalcTick( pDevice->m_pDevice, dwTick);
+			}
+		}
+
 	if(pGame->m_bEnableNPCTick)
-		for(auto i=0; i<TDRAWCELL_COUNT; i++)
+		for(auto i=0; i<TFARCELL_COUNT; i++)
 			if(m_vLOCK[i])
 				for( WORD j=0; j<m_vTNPC[i].m_wCount; j++)
 				{
@@ -4023,9 +4225,11 @@ void CTClientMAP::RenderWATER( CD3DDevice *pDevice, CTClientCAM *pCamera)
 {
 	MAPOBJECT::iterator itWATER;
 
+	pDevice->m_pDevice->SetWorldSurface(TWORLDSURFACE_WATER);
 	for( itWATER = m_mapTWATER.begin(); itWATER != m_mapTWATER.end(); itWATER++)
 		if((*itWATER).second)
 			(*itWATER).second->Render( pDevice, pCamera);
+	pDevice->m_pDevice->SetWorldSurface(TWORLDSURFACE_OBJECT);
 }
 
 void CTClientMAP::RenderLAVA( CD3DDevice *pDevice, CTClientCAM *pCamera)
@@ -4083,7 +4287,7 @@ void CTClientMAP::ResetPVS( CTClientBSP *pTBSP,
 			}
 		}
 
-		if( pTBSP->m_fCamDIST - pTBSP->m_fRadius < CTClientObjBase::m_fCamDist )
+		if( pTBSP->m_fCamDIST - pTBSP->m_fRadius < max( CTClientObjBase::m_fCamDist, CTClientObjBase::m_fViewDIST) )
 		{
 			m_vDRAWBSP.push_back(pTBSP);
 			pTBSP->ResetPVS(dwNodeID);

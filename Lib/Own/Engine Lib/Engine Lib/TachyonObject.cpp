@@ -83,6 +83,7 @@ CTachyonMedia *CTachyonObject::m_pMedia = NULL;
 
 FLOAT CTachyonObject::m_fMipFactor = DEF_MIPFACTOR;
 DWORD CTachyonObject::m_dwBlend = DEF_BLENDTICK;
+BYTE CTachyonObject::m_bShadowOnly = FALSE;
 
 void tagOBJINST::Release()
 {
@@ -2071,11 +2072,14 @@ void CTachyonObject::Render(CD3DDevice *pDevice, CD3DCamera *pCamera, BYTE bNoBl
 		}
 	}
 
-	CalcSND( &m_mapOBJSNDINST, &m_mapOBJSND, m_fActTime, m_dwOBJSNDFuncID);
-	CalcSND( &m_mapACTSNDINST, &m_mapACTSND, m_fActTime, m_dwACTSNDFuncID);
-	CalcSND( &m_mapANISNDINST, &m_mapANISND, m_fActTime, m_dwANISNDFuncID);
+	if(!m_bShadowOnly)
+	{
+		CalcSND( &m_mapOBJSNDINST, &m_mapOBJSND, m_fActTime, m_dwOBJSNDFuncID);
+		CalcSND( &m_mapACTSNDINST, &m_mapACTSND, m_fActTime, m_dwACTSNDFuncID);
+		CalcSND( &m_mapANISNDINST, &m_mapANISND, m_fActTime, m_dwANISNDFuncID);
+	}
 
-	if( m_bSFX )
+	if( m_bSFX && !m_bShadowOnly )
 	{
 		CalcSFX( pDevice, &m_vOBJSFX);
 		CalcSFX( pDevice, &m_vACTSFX);

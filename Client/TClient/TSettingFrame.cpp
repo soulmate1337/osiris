@@ -5,6 +5,7 @@
 CTSettingFrame::CTSettingFrame(TComponent* pParent, FRAMEDESC_SHAREDPTR pDesc, DWORD dwInnerPosID)
 : CTFrameGroupBase(pParent, pDesc, dwInnerPosID)
 {
+	m_pSYSTEM = NULL;
 	m_pBTN_SHOW_CAUTION15 = (TButton*) FindKid(ID_CTRLINST_BTN_SHOW_CAUTION15);
 
 	if( !CTNationOption::KOR || !m_pBTN_SHOW_CAUTION15 )
@@ -48,6 +49,14 @@ void CTSettingFrame::OnLButtonDown(UINT nFlags, CPoint pt)
 		else
 			pTGAUGE->DettachCaution15();
 	}
+}
+
+void CTSettingFrame::OnMouseMove(UINT nFlags, CPoint pt)
+{
+	CTFrameGroupBase::OnMouseMove(nFlags, pt);
+
+	if(m_pSYSTEM)
+		m_pSYSTEM->ApplyFOG();
 }
 
 void CTSettingFrame::UpdateUI()

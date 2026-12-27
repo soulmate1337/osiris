@@ -28,7 +28,10 @@ uniform vec4 u_tView[4];
 // [6] fog mode (0 none, 1 exp, 2 exp2, 3 linear), start, end, density
 // [7] range fog, fog enable, flip y (render targets on OpenGL), -
 // [8] camera position
-uniform vec4 u_tVS[9];
+// [9] leaves in the wind (leaf_wind.sh), 0 without
+uniform vec4 u_tVS[10];
+
+#include "leaf_wind.sh"
 
 // Diffuse, ambient, specular, emissive.
 uniform vec4 u_tMaterial[4];
@@ -139,6 +142,8 @@ void main()
 	gl_Position = vec4( vNDC * fW, fZ * fW, fW);
 	v_color0 = vDiffuse;
 	v_color1 = vSpecular;
+	v_world = vec3( 0.0, 0.0, 0.0);
+	v_normal = vec3( 0.0, 0.0, 0.0);
 #else
 	vec4 vPos = vec4( a_position.xyz, 1.0);
 	vec3 vNormalIn = vec3( 0.0, 0.0, 0.0);
@@ -204,6 +209,12 @@ void main()
 	vWorld = transformPoint( 0, vPos);
 	vNormal = transformNormal( 0, vNormalIn);
 #endif
+
+	if( u_tVS[9].y > 0.0 )
+		vWorld = leafWind( vWorld, u_tVS[9]);
+
+	v_world = vWorld - u_tVS[8].xyz;
+	v_normal = vNormal;
 
 	vec4 vWorld4 = vec4( vWorld, 1.0);
 	vec4 vClip = vec4(

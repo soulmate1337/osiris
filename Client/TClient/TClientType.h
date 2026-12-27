@@ -518,6 +518,7 @@
 #define TMON_SPEED						((FLOAT) 1.29f)
 
 #define TOBJSHADOW_SCALE				((FLOAT) 1.8f)
+#define TSHADOWOBJ_DIST					((FLOAT) 70.0f)
 #define TOBJSELECT_SCALE				((FLOAT) 2.8f)
 #define TNODEMARK_SCALE					((FLOAT) 2.5f)
 
@@ -533,6 +534,15 @@
 
 #define TDRAWCELL_COUNT					(361)
 #define TDRAWCELL_WIDTH					(19)
+
+// The view distance of the world effects: around the cells above, more of them that only hold
+// the large objects. Up to 256 units, as far as the terrain is always loaded.
+#define TFARCELL_COUNT					(4225)
+#define TFARCELL_WIDTH					(65)
+#define TFARVIEW_MAX					((FLOAT) 250.0f)
+#define TFARVIEW_CHAR					((FLOAT) 128.0f)		// the server shows no one farther away
+#define TFARLOAD_TICK					(3)
+#define TFARLOAD_TICKNOW				(600)
 
 #define TWATERSTEP_SND					(10009)
 #define TDEFSTEP_SND					(10000)

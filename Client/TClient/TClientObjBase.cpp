@@ -12,6 +12,7 @@ VTOBJBASE CTClientObjBase::m_vTGARBAGE;
 
 FLOAT CTClientObjBase::m_fABOFFSET = 0.25f;
 FLOAT CTClientObjBase::m_fCamDist = 0.0f;
+FLOAT CTClientObjBase::m_fViewDIST = 0.0f;
 CFont *CTClientObjBase::m_pFONT = NULL;
 
 D3DXVECTOR3 CTClientObjBase::m_vADJACENCY[ADJACENCY_COUNT];
@@ -1505,6 +1506,7 @@ void CTClientObjBase::ReleaseData()
 	m_bDrawGhost = FALSE;
 	m_bHouseMesh = FALSE;
 	m_bForceDraw = FALSE;
+	m_bFarView = FALSE;
 	m_bInSHADOW = FALSE;
 	m_bSTEPSND = FALSE;
 	m_bVisible = FALSE;
@@ -3087,7 +3089,16 @@ FLOAT CTClientObjBase::GetCullRANGE()
 			return TSTANDHIDE_SIGHT_DIST;
 	}
 
-	return CTClientGame::GetOBJRangeOption() * m_fRange;
+	FLOAT fRANGE = CTClientGame::GetOBJRangeOption() * m_fRange;
+
+	switch(m_bType)
+	{
+	case OT_RECALL	:
+	case OT_MON		:
+	case OT_PC		: return max( fRANGE, min( m_fViewDIST, TFARVIEW_CHAR));
+	}
+
+	return m_bFarView ? max( fRANGE, m_fViewDIST) : fRANGE;
 }
 
 FLOAT CTClientObjBase::GetCullDIST()

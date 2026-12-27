@@ -121,6 +121,15 @@ struct tagBLOCK
 typedef vector<LPMAPDWORD>		VECTORMAPDWORD, *LPVECTORMAPDWORD;
 
 
+// A square of the ground with the tufts of grass growing on it, for the world effects.
+struct TGRASSPATCH
+{
+	vector<TGRASSTUFT> m_vTUFT;
+	vector<TGRASSTUFT> m_vCOVER[TGROUNDCOVER_COUNT];
+	D3DXVECTOR3 m_vCENTER;
+	FLOAT m_fRadius;
+};
+
 class CTachyonHUGEMAP : public CTachyonMAP
 {
 public:
@@ -212,6 +221,7 @@ public:
 	FLOAT m_fSpecRange;
 	FLOAT m_fSpecMax;
 
+	static BYTE m_bHideShadow;		// the world effects draw the shadows
 	BYTE m_bDrawShadow;
 	BYTE m_bUseSHADER;
 	BYTE m_bResetVB;
@@ -339,6 +349,55 @@ protected:
 	void CheckVB(
 		LPTRENDERDEVICE pDevice,
 		LPIPOINT pPIVOT);
+
+	// The grass of the world effects. It grows where the texture of the ground is grass.
+	void RenderGRASS( LPTRENDERDEVICE pDevice);
+	BYTE BuildGRASS(
+		LPTRENDERDEVICE pDevice,
+		TGRASSPATCH *pPATCH,
+		int nTileX,
+		int nTileZ);
+	void BuildCOVER(
+		LPTRENDERDEVICE pDevice,
+		const D3DLOCKED_RECT& vGEO,
+		TGRASSPATCH *pPATCH,
+		int nTileX,
+		int nTileZ);
+	void RenderGROUND( LPTRENDERDEVICE pDevice);
+	void RenderMIST( LPTRENDERDEVICE pDevice);
+	void RenderROCK( LPTRENDERDEVICE pDevice);
+	void GetRockCorner(
+		LPTRENDERDEVICE pDevice,
+		const D3DLOCKED_RECT& vGEO,
+		int nX,
+		int nZ,
+		TROCKCORNER *pCORNER);
+	int GetTileLayers(
+		LPTRENDERDEVICE pDevice,
+		int nX,
+		int nZ,
+		const FLOAT **pLAYER,
+		FLOAT (*pALPHA)[4]);
+	const FLOAT *GetGrassColor(
+		LPTRENDERDEVICE pDevice,
+		WORD wTileID);
+
+	BYTE IsGrassTexture(
+		LPTRENDERDEVICE pDevice,
+		LPTEXTURESET pTEX);
+
+	map<DWORD, TGRASSPATCH> m_mapGRASS;
+	map<LPVOID, BYTE> m_mapGRASSTEX;
+	map<WORD, D3DXVECTOR4> m_mapGRASSCOLOR;		// color of a ground texture, w how much of it is grass
+	FLOAT m_fGrassDensity;
+	FLOAT m_fCoverDensity;
+	DWORD m_dwGroundID;
+	DWORD m_dwMistID;
+	DWORD m_dwMistTick;
+	BYTE m_bMistHole;			// ground that was not loaded yet
+	int m_nMistX;
+	int m_nMistZ;
+	DWORD m_vGROUNDKEY[64];		// patch each place of the ground map shows
 
 public:
 	virtual FLOAT GetHeight(

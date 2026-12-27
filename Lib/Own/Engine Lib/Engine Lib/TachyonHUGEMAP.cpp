@@ -1,4 +1,5 @@
 #include "StdAfx.h"
+#include <algorithm>
 
 FLOAT CTachyonHUGEMAP::m_fCullDIST = 192.0f;
 
@@ -9,9 +10,19 @@ int CTachyonHUGEMAP::m_nIndexCount = 0;
 int CTachyonHUGEMAP::m_nMaxLength = 0;
 int CTachyonHUGEMAP::m_nMaxLevel = 10;
 
+BYTE CTachyonHUGEMAP::m_bHideShadow = FALSE;
+
 
 CTachyonHUGEMAP::CTachyonHUGEMAP()
 {
+	m_fGrassDensity = 0.0f;
+	m_fCoverDensity = 0.0f;
+	m_dwGroundID = 0;
+	m_dwMistID = 0;
+	m_dwMistTick = 0;
+	m_bMistHole = FALSE;
+	m_nMistX = m_nMistZ = 0;
+	memset( m_vGROUNDKEY, 0xFF, sizeof(m_vGROUNDKEY));
 	for( BYTE i=0; i<9; i++)
 	{
 		m_mapOBJECT[i].clear();
@@ -309,6 +320,9 @@ void CTachyonHUGEMAP::Release()
 
 	m_mapDIFFUSEINDEX.clear();
 	m_vDIFFUSELOCK.clear();
+	m_mapGRASSCOLOR.clear();
+	m_mapGRASSTEX.clear();
+	m_mapGRASS.clear();
 
 	m_fDIR = 2.0f * D3DX_PI;
 	m_vCENTER.m_dwID = 0;
@@ -663,6 +677,7 @@ void CTachyonHUGEMAP::Render( CD3DDevice *pDevice)
 			m_vDETAIL[i]->m_dwCurTick = 0;
 		LPTTEXTURE pTexture = m_vDETAIL[i] ? m_vDETAIL[i]->GetTexture() : NULL;
 
+		pDevice->m_pDevice->SetWorldSurface( !pTexture ? TWORLDSURFACE_NONE : IsGrassTexture( pDevice->m_pDevice, m_vDETAIL[i]) ? TWORLDSURFACE_GRASS : TWORLDSURFACE_TERRAIN);
 		pDevice->m_pDevice->SetStreamSource( 1, m_vDIFFUSE[m_vDIFFUSEID[i]], 0, sizeof(DWORD));
 		pDevice->m_pDevice->SetRenderState( D3DRS_DEPTHBIAS, *((LPDWORD) &fDepthBias));
 		fDepthBias -= EXTBIAS_BASE;
@@ -782,7 +797,13 @@ void CTachyonHUGEMAP::Render( CD3DDevice *pDevice)
 		}
 	}
 
-	if( m_bDrawShadow && m_pSHADOWTEX )
+	pDevice->m_pDevice->SetWorldSurface(TWORLDSURFACE_OBJECT);
+	RenderGROUND(pDevice->m_pDevice);
+	RenderMIST(pDevice->m_pDevice);
+	RenderROCK(pDevice->m_pDevice);
+	RenderGRASS(pDevice->m_pDevice);
+
+	if( m_bDrawShadow && m_pSHADOWTEX && !m_bHideShadow )
 	{
 		pDevice->m_pDevice->SetTextureStageState( 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
 		pDevice->m_pDevice->SetTextureStageState( 0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
@@ -842,6 +863,779 @@ void CTachyonHUGEMAP::Render( CD3DDevice *pDevice)
 	pDevice->m_pDevice->SetRenderState( D3DRS_ZWRITEENABLE, TRUE);
 	pDevice->m_pDevice->SetVertexShader(NULL);
 	pDevice->m_pDevice->SetPixelShader(NULL);
+}
+
+#define GRASS_TILES		8		// tiles along a patch
+
+void CTachyonHUGEMAP::RenderGRASS( LPTRENDERDEVICE pDevice)
+{
+	D3DXVECTOR3 vCENTER;
+	FLOAT fDensity = 0.0f;
+	FLOAT fRadius = 0.0f;
+	FLOAT fCover = 0.0f;
+	FLOAT fCoverRadius = 0.0f;
+
+	if(!m_pGEOTEX)
+		return;
+	if(!pDevice->GetGrassArea( &vCENTER, &fRadius, &fDensity))
+		fRadius = fDensity = 0.0f;
+	if(!pDevice->GetCoverArea( &vCENTER, &fCoverRadius, &fCover))
+		fCoverRadius = fCover = 0.0f;
+	fRadius = max( fRadius, fCoverRadius);
+	if( fRadius <= 0.0f )
+		return;
+
+	if( fDensity != m_fGrassDensity || fCover != m_fCoverDensity )
+	{
+		m_fGrassDensity = fDensity;
+		m_fCoverDensity = fCover;
+		m_mapGRASS.clear();
+	}
+
+	FLOAT fPatch = FLOAT(GRASS_TILES * m_nTileLength);
+	int nRange = INT(fRadius / fPatch) + 1;
+	int nX = INT(floorf(vCENTER.x / fPatch));
+	int nZ = INT(floorf(vCENTER.z / fPatch));
+
+	// Patches left far behind.
+	for( map<DWORD, TGRASSPATCH>::iterator it = m_mapGRASS.begin(); it != m_mapGRASS.end(); )
+	{
+		int nPatchX = INT(LOWORD((*it).first));
+		int nPatchZ = INT(HIWORD((*it).first));
+
+		if( abs(nPatchX - nX) > nRange + 2 || abs(nPatchZ - nZ) > nRange + 2 )
+			it = m_mapGRASS.erase(it);
+		else
+			it++;
+	}
+
+	// The nearest first, some new ones a frame.
+	int nBuild = 6;
+
+	for( int nRing=0; nRing<=nRange; nRing++)
+		for( int i=nZ-nRing; i<=nZ+nRing; i++)
+			for( int j=nX-nRing; j<=nX+nRing; j++)
+			{
+				if( (abs(i - nZ) != nRing && abs(j - nX) != nRing) || i < 0 || j < 0 )
+					continue;
+
+				DWORD dwKEY = MAKELONG( j, i);
+				map<DWORD, TGRASSPATCH>::iterator finder = m_mapGRASS.find(dwKEY);
+
+				if( finder == m_mapGRASS.end() )
+				{
+					TGRASSPATCH vPATCH;
+
+					if( nBuild <= 0 || !BuildGRASS( pDevice, &vPATCH, j * GRASS_TILES, i * GRASS_TILES) )
+						continue;
+
+					nBuild--;
+					finder = m_mapGRASS.insert( map<DWORD, TGRASSPATCH>::value_type( dwKEY, vPATCH)).first;
+				}
+
+				TGRASSPATCH& vPATCH = (*finder).second;
+				if(!vPATCH.m_vTUFT.empty())
+					pDevice->AddGrass( &vPATCH.m_vTUFT[0], UINT(vPATCH.m_vTUFT.size()), vPATCH.m_vCENTER, vPATCH.m_fRadius);
+				for( BYTE k=0; k<TGROUNDCOVER_COUNT; k++)
+					if(!vPATCH.m_vCOVER[k].empty())
+						pDevice->AddCover( k, &vPATCH.m_vCOVER[k][0], UINT(vPATCH.m_vCOVER[k].size()), vPATCH.m_vCENTER, vPATCH.m_fRadius);
+			}
+}
+
+// The grass textures are told by their color: about as much green as red and little blue.
+// Stone has more blue, sand and earth have more red.
+const FLOAT *CTachyonHUGEMAP::GetGrassColor( LPTRENDERDEVICE pDevice,
+											 WORD wTileID)
+{
+	map<WORD, D3DXVECTOR4>::iterator finder = m_mapGRASSCOLOR.find(wTileID);
+
+	if( finder == m_mapGRASSCOLOR.end() )
+	{
+		D3DXVECTOR4 vCOLOR( 0.0f, 0.0f, 0.0f, 0.0f);
+
+		if( wTileID < m_vDETAILDATA.size() && m_vDETAILDATA[wTileID] &&
+			pDevice->GetTextureColor( m_vDETAILDATA[wTileID]->GetTexture(), (FLOAT *) &vCOLOR) &&
+			vCOLOR.y > 0.02f && vCOLOR.z < vCOLOR.y * 0.52f )
+			vCOLOR.w = min( max( (vCOLOR.y / max( vCOLOR.x, 0.01f) - 0.82f) / 0.16f, 0.0f), 1.0f);
+
+		finder = m_mapGRASSCOLOR.insert( map<WORD, D3DXVECTOR4>::value_type( wTileID, vCOLOR)).first;
+	}
+
+	return (const FLOAT *) &(*finder).second;
+}
+
+// Whether most of a ground texture is grass.
+BYTE CTachyonHUGEMAP::IsGrassTexture( LPTRENDERDEVICE pDevice,
+									  LPTEXTURESET pTEX)
+{
+	map<LPVOID, BYTE>::iterator finder = m_mapGRASSTEX.find(pTEX);
+
+	if( finder == m_mapGRASSTEX.end() )
+	{
+		BYTE bGrass = FALSE;
+
+		for( WORD i=0; i<WORD(m_vDETAILDATA.size()); i++)
+			if( m_vDETAILDATA[i] == pTEX )
+			{
+				bGrass = GetGrassColor( pDevice, i)[3] > 0.5f;
+				break;
+			}
+		finder = m_mapGRASSTEX.insert( map<LPVOID, BYTE>::value_type( pTEX, bGrass)).first;
+	}
+
+	return (*finder).second;
+}
+
+static bool CompareTUFT( const TGRASSTUFT& a, const TGRASSTUFT& b)
+{
+	return a.m_fRank < b.m_fRank;
+}
+
+// The layers of a tile in the order they are drawn: its own, then those of the neighbours
+// blended over it, with the alpha of the four corners. 0 where there is none.
+int CTachyonHUGEMAP::GetTileLayers( LPTRENDERDEVICE pDevice,
+									int nX,
+									int nZ,
+									const FLOAT **pLAYER,
+									FLOAT (*pALPHA)[4])
+{
+	int nLength = m_nUnitLength / m_nCellCount;
+	int nCellX = nX / nLength - m_nCellX;
+	int nCellZ = nZ / nLength - m_nCellZ;
+
+	if( nX < 0 || nZ < 0 || nCellX < 0 || nCellX > 2 || nCellZ < 0 || nCellZ > 2 )
+		return 0;
+
+	BYTE bINDEX = m_bINDEX[nCellZ * 3 + nCellX];
+	if( bINDEX == 0xFF )
+		return 0;
+
+	WORD wOWN = FindDetailID( nX, nZ);
+	if( wOWN == TILE_NULL || GetRegionID( nX, nZ) == BLANK_REGION )
+		return 0;
+	wOWN &= TILE_MASK;
+
+	int nLocalX = nX % nLength;
+	int nLocalZ = nZ % nLength;
+	int nLayer = 1;
+
+	pLAYER[0] = GetGrassColor( pDevice, wOWN);
+	for( int k=0; k<4; k++)
+		pALPHA[0][k] = 1.0f;
+
+	for( MAPDWORD::iterator it = m_mapDIFFUSEINDEX.upper_bound(DWORD(wOWN)); it != m_mapDIFFUSEINDEX.end() && (*it).first != TILE_NULL && nLayer < 8; it++)
+	{
+		DWORD dwBUF = (*it).second;
+
+		if( LPWORD(m_vBLENDTILE[dwBUF])[(bINDEX * nLength + nLocalZ) * nLength + nLocalX] != WORD((*it).first) )
+			continue;
+
+		LPDWORD pBUF = LPDWORD(m_vDIFFUSEBUF[dwBUF]) + (bINDEX * (nLength + 1) + nLocalZ) * (nLength + 1) + nLocalX;
+		pALPHA[nLayer][0] = FLOAT(pBUF[0] >> 24) / 255.0f;
+		pALPHA[nLayer][1] = FLOAT(pBUF[1] >> 24) / 255.0f;
+		pALPHA[nLayer][2] = FLOAT(pBUF[nLength + 1] >> 24) / 255.0f;
+		pALPHA[nLayer][3] = FLOAT(pBUF[nLength + 2] >> 24) / 255.0f;
+		pLAYER[nLayer] = GetGrassColor( pDevice, WORD((*it).first));
+		nLayer++;
+	}
+
+	return nLayer;
+}
+
+static FLOAT SmoothStep( FLOAT fMin, FLOAT fMax, FLOAT f)
+{
+	f = min( max( (f - fMin) / (fMax - fMin), 0.0f), 1.0f);
+	return f * f * (3.0f - 2.0f * f);
+}
+
+// Sends the ground around the camera to the world effects, some patches a frame.
+void CTachyonHUGEMAP::RenderGROUND( LPTRENDERDEVICE pDevice)
+{
+	D3DXVECTOR3 vCENTER;
+	DWORD dwID = m_pGEOTEX ? pDevice->GetGroundArea(&vCENTER) : 0;
+
+	if(!dwID)
+		return;
+	if( dwID != m_dwGroundID )
+	{
+		m_dwGroundID = dwID;
+		memset( m_vGROUNDKEY, 0xFF, sizeof(m_vGROUNDKEY));
+	}
+
+	FLOAT fTile = FLOAT(m_nTileLength);
+	int nCX = INT(floorf(vCENTER.x / (8.0f * fTile)));
+	int nCZ = INT(floorf(vCENTER.z / (8.0f * fTile)));
+	int nLength = m_nUnitLength / m_nCellCount;
+	int nBuild = 3;
+
+	for( int nRing=0; nRing<=3 && nBuild; nRing++)
+		for( int i=nCZ-nRing; i<=nCZ+nRing && nBuild; i++)
+			for( int j=nCX-nRing; j<=nCX+nRing && nBuild; j++)
+			{
+				if( (abs(i - nCZ) != nRing && abs(j - nCX) != nRing) || i < 1 || j < 1 )
+					continue;
+
+				DWORD dwKEY = MAKELONG( j, i);
+				DWORD& dwHAS = m_vGROUNDKEY[(i & 7) * 8 + (j & 7)];
+				if( dwHAS == dwKEY )
+					continue;
+
+				BYTE bLoaded = TRUE;
+				for( int k=0; k<4; k++)
+				{
+					int nCellX = (j * 8 + ((k & 1) ? 9 : -2)) / nLength - m_nCellX;
+					int nCellZ = (i * 8 + ((k & 2) ? 9 : -2)) / nLength - m_nCellZ;
+					if( nCellX < 0 || nCellX > 2 || nCellZ < 0 || nCellZ > 2 || m_bINDEX[nCellZ * 3 + nCellX] == 0xFF )
+						bLoaded = FALSE;
+				}
+				D3DLOCKED_RECT vGEO;
+				if( !bLoaded || FAILED(m_pGEOTEX->LockRect( 0, &vGEO, NULL, D3DLOCK_READONLY)) )
+					continue;
+
+				FLOAT vDATA[8 * 8 * 4];
+				for( int z=0; z<8; z++)
+					for( int x=0; x<8; x++)
+					{
+						TROCKCORNER vCORNER;
+						GetRockCorner( pDevice, vGEO, j * 8 + x, i * 8 + z, &vCORNER);
+						FLOAT *p = &vDATA[(z * 8 + x) * 4];
+						p[0] = vCORNER.m_vSOIL[0];
+						p[1] = vCORNER.m_vSOIL[1];
+						p[2] = vCORNER.m_vSOIL[2];
+						p[3] = vCORNER.m_vPOS.y;
+					}
+				m_pGEOTEX->UnlockRect(0);
+
+				pDevice->SetGround( j * 8, i * 8, vDATA, fTile);
+				dwHAS = dwKEY;
+				nBuild--;
+			}
+}
+
+// The least and the most of each place and those up to nRadius away along one direction.
+static void SpreadHeight( FLOAT *p, int nStep, int nRadius, BYTE bMax)
+{
+	FLOAT v[TMIST_SIZE];
+
+	for( int i=0; i<TMIST_SIZE; i++)
+	{
+		v[i] = TMIN_HEIGHT;
+		for( int j=max( i - nRadius, 0); j<=min( i + nRadius, TMIST_SIZE - 1); j++)
+		{
+			FLOAT f = p[j * nStep];
+			if( f > TMIN_HEIGHT && (v[i] <= TMIN_HEIGHT || (bMax ? f > v[i] : f < v[i])) )
+				v[i] = f;
+		}
+	}
+	for( int i=0; i<TMIST_SIZE; i++)
+		p[i * nStep] = v[i];
+}
+
+static void BlurHeight( FLOAT *p, int nStep, int nRadius)
+{
+	FLOAT v[TMIST_SIZE];
+
+	for( int i=0; i<TMIST_SIZE; i++)
+	{
+		FLOAT fSum = 0.0f;
+		int nCount = 0;
+		for( int j=max( i - nRadius, 0); j<=min( i + nRadius, TMIST_SIZE - 1); j++)
+			if( p[j * nStep] > TMIN_HEIGHT )
+			{
+				fSum += p[j * nStep];
+				nCount++;
+			}
+		v[i] = nCount ? fSum / nCount : TMIN_HEIGHT;
+	}
+	for( int i=0; i<TMIST_SIZE; i++)
+		p[i * nStep] = v[i];
+}
+
+// Sends the lie of the land around the camera to the world effects, anew every 32 units.
+void CTachyonHUGEMAP::RenderMIST( LPTRENDERDEVICE pDevice)
+{
+	D3DXVECTOR3 vCENTER;
+	DWORD dwID = pDevice->GetMistArea(&vCENTER);
+	if(!dwID)
+		return;
+
+	int nX = (INT(floorf(vCENTER.x / 32.0f)) * 32) - TMIST_SIZE * TMIST_STEP / 2;
+	int nZ = (INT(floorf(vCENTER.z / 32.0f)) * 32) - TMIST_SIZE * TMIST_STEP / 2;
+	DWORD dwNow = GetTickCount();
+	if( dwID == m_dwMistID && nX == m_nMistX && nZ == m_nMistZ && (!m_bMistHole || dwNow - m_dwMistTick < 1000) )
+		return;
+
+	m_dwMistID = dwID;
+	m_dwMistTick = dwNow;
+	m_nMistX = nX;
+	m_nMistZ = nZ;
+	m_bMistHole = FALSE;
+
+	static FLOAT vLOW[TMIST_SIZE * TMIST_SIZE];
+	static FLOAT vHIGH[TMIST_SIZE * TMIST_SIZE];
+	static FLOAT vGROUND[TMIST_SIZE * TMIST_SIZE];
+	static FLOAT vDATA[TMIST_SIZE * TMIST_SIZE * 4];
+	FLOAT fCell = FLOAT(m_nUnitLength / m_nCellCount * m_nTileLength);
+
+	for( int i=0; i<TMIST_SIZE; i++)
+		for( int j=0; j<TMIST_SIZE; j++)
+		{
+			FLOAT fX = FLOAT(nX + j * TMIST_STEP) + 0.5f * TMIST_STEP;
+			FLOAT fZ = FLOAT(nZ + i * TMIST_STEP) + 0.5f * TMIST_STEP;
+			int nCellX = INT(floorf(fX / fCell)) - m_nCellX;
+			int nCellZ = INT(floorf(fZ / fCell)) - m_nCellZ;
+			FLOAT fHeight = TMIN_HEIGHT;
+
+			if( nCellX >= 0 && nCellX <= 2 && nCellZ >= 0 && nCellZ <= 2 && m_bINDEX[nCellZ * 3 + nCellX] != 0xFF )
+				fHeight = GetHeight( fX, 0.0f, fZ);
+			else
+				m_bMistHole = TRUE;
+			vLOW[i * TMIST_SIZE + j] = vHIGH[i * TMIST_SIZE + j] = vGROUND[i * TMIST_SIZE + j] = fHeight;
+		}
+
+	for( int nPass=0; nPass<4; nPass++)
+		for( int i=0; i<TMIST_SIZE; i++)
+		{
+			int nStep = (nPass & 1) ? TMIST_SIZE : 1;
+			int nFrom = (nPass & 1) ? i : i * TMIST_SIZE;
+
+			if( nPass < 2 )
+			{
+				SpreadHeight( &vLOW[nFrom], nStep, 4, FALSE);
+				SpreadHeight( &vHIGH[nFrom], nStep, 6, TRUE);
+			}
+			else
+			{
+				BlurHeight( &vLOW[nFrom], nStep, 3);
+				BlurHeight( &vLOW[nFrom], nStep, 2);
+				BlurHeight( &vHIGH[nFrom], nStep, 4);
+			}
+		}
+
+	for( int i=0; i<TMIST_SIZE * TMIST_SIZE; i++)
+	{
+		vDATA[i * 4] = vLOW[i];
+		vDATA[i * 4 + 1] = max( vHIGH[i] - vLOW[i], 0.0f);
+		vDATA[i * 4 + 2] = vGROUND[i];
+		vDATA[i * 4 + 3] = 0.0f;
+	}
+	pDevice->SetMist( nX, nZ, vDATA);
+}
+
+// Stones, leaves and twigs where no grass grows. Grey ground is stony, brown ground has leaves
+// and twigs, sand has few of all.
+void CTachyonHUGEMAP::BuildCOVER( LPTRENDERDEVICE pDevice,
+								  const D3DLOCKED_RECT& vGEO,
+								  TGRASSPATCH *pPATCH,
+								  int nTileX,
+								  int nTileZ)
+{
+	FLOAT fTile = FLOAT(m_nTileLength);
+	int nLength = m_nUnitLength / m_nCellCount;
+	DWORD dwSeed = DWORD(nTileX) * 83492791 ^ DWORD(nTileZ) * 73856093 ^ 0x5bd1e995;
+	#define COVER_RAND (dwSeed = dwSeed * 1664525 + 1013904223, FLOAT(dwSeed >> 8) / 16777216.0f)
+
+	// At most this many on a square unit, of all kinds.
+	int nTry = INT(9.0f * m_fCoverDensity * fTile * fTile + 0.5f);
+
+	for( int i=0; i<GRASS_TILES; i++)
+		for( int j=0; j<GRASS_TILES; j++)
+		{
+			int nX = nTileX + j;
+			int nZ = nTileZ + i;
+			const FLOAT *vLAYER[8];
+			FLOAT vALPHA[8][4];
+			int nLayer = GetTileLayers( pDevice, nX, nZ, vLAYER, vALPHA);
+			BYTE bBare = FALSE;
+
+			for( int l=0; l<nLayer; l++)
+				if( vLAYER[l][3] < 0.9f )
+					bBare = TRUE;
+			if(!bBare)
+				continue;
+
+			FLOAT fBaseX = FLOAT(nX) * fTile;
+			FLOAT fBaseZ = FLOAT(nZ) * fTile;
+			FLOAT fH0 = GetHeight( fBaseX + 0.01f, 0.0f, fBaseZ + 0.01f);
+			FLOAT fHX = GetHeight( fBaseX + fTile * 0.99f, 0.0f, fBaseZ + 0.01f) - fH0;
+			FLOAT fHZ = GetHeight( fBaseX + 0.01f, 0.0f, fBaseZ + fTile * 0.99f) - fH0;
+			if( sqrtf( fHX * fHX + fHZ * fHZ) > fTile * 0.75f )
+				continue;
+
+			int nGeoX = min( max( (nX - m_nCellX * nLength) * m_nTextureSize / m_nUnitLength, 0), m_nTextureSize - 1);
+			int nGeoZ = min( max( (nZ - m_nCellZ * nLength) * m_nTextureSize / m_nUnitLength, 0), m_nTextureSize - 1);
+			WORD wTEXEL = LPWORD(LPBYTE(vGEO.pBits) + nGeoZ * vGEO.Pitch)[nGeoX];
+			FLOAT vLIGHT[3] = { FLOAT((wTEXEL >> 11) & 0x1F) / 31.0f, FLOAT((wTEXEL >> 5) & 0x3F) / 63.0f, FLOAT(wTEXEL & 0x1F) / 31.0f };
+
+			for( int k=0; k<nTry; k++)
+			{
+				FLOAT fX = COVER_RAND;
+				FLOAT fZ = COVER_RAND;
+				FLOAT fKind = COVER_RAND;
+				FLOAT fSize = COVER_RAND;
+				FLOAT fTint = COVER_RAND;
+				FLOAT fHue = COVER_RAND;
+				FLOAT fRank = COVER_RAND;
+				FLOAT fHere = COVER_RAND;
+				FLOAT vWEIGHT[4] = { (1.0f - fX) * (1.0f - fZ), fX * (1.0f - fZ), (1.0f - fX) * fZ, fX * fZ };
+				FLOAT vCOLOR[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+				for( int l=0; l<nLayer; l++)
+				{
+					FLOAT fAlpha = 0.0f;
+					for( int m=0; m<4; m++)
+						fAlpha += vALPHA[l][m] * vWEIGHT[m];
+					for( int m=0; m<4; m++)
+						vCOLOR[m] += (vLAYER[l][m] - vCOLOR[m]) * fAlpha;
+				}
+
+				FLOAT fLuma = vCOLOR[0] * 0.3f + vCOLOR[1] * 0.59f + vCOLOR[2] * 0.11f;
+				FLOAT fGrey = SmoothStep( 0.45f, 0.85f, vCOLOR[2] / max( vCOLOR[0], 0.01f));
+				FLOAT fSand = SmoothStep( 0.52f, 0.68f, fLuma);
+				FLOAT x = fBaseX + fX * fTile;
+				FLOAT z = fBaseZ + fZ * fTile;
+
+				// They lie in groups.
+				FLOAT fGroup = 0.5f + 0.5f * sinf( x * 0.61f + 1.7f * sinf(z * 0.23f)) * sinf( z * 0.53f + 1.3f * sinf(x * 0.31f));
+				FLOAT vSHARE[4] = {
+					(0.10f + 0.20f * fGrey) * (0.35f + fGroup),
+					(0.08f + 0.12f * fGrey) * (0.35f + fGroup),
+					(0.34f - 0.26f * fGrey) * (0.4f + 1.1f * (1.0f - fGroup)),
+					(0.085f - 0.06f * fGrey) * (0.4f + 1.1f * (1.0f - fGroup)) };
+				FLOAT fAll = (1.0f - vCOLOR[3]) * (1.0f - 0.8f * fSand);
+				if( fHere >= fAll )
+					continue;
+
+				int nKind = 0;
+				while( nKind < TGROUNDCOVER_COUNT && fKind >= vSHARE[nKind] )
+					fKind -= vSHARE[nKind++];
+				if( nKind == TGROUNDCOVER_COUNT )
+					continue;
+
+				TGRASSTUFT vTUFT;
+				FLOAT vHUE[3];
+				if( nKind <= TGROUNDCOVER_FLATSTONE )
+				{
+					// Many small ones, few large ones.
+					FLOAT s = fSize * fSize;
+					vTUFT.m_fHeight = nKind ? 0.035f + 0.16f * s * s : 0.030f + 0.20f * s * s * s;
+					for( int m=0; m<3; m++)
+						vHUE[m] = (vCOLOR[m] * 0.45f + fLuma * 0.55f) * (0.95f + 0.55f * fTint);
+				}
+				else if( nKind == TGROUNDCOVER_LEAF )
+				{
+					static const FLOAT vLEAF[4][3] = { { 0.46f, 0.30f, 0.12f }, { 0.36f, 0.22f, 0.10f }, { 0.52f, 0.41f, 0.15f }, { 0.30f, 0.33f, 0.12f } };
+					const FLOAT *pLEAF = vLEAF[min( INT(fHue * 4.0f), 3)];
+					vTUFT.m_fHeight = 0.09f + 0.09f * fSize;
+					FLOAT fBright = max( min( fLuma / 0.32f, 1.25f), 0.45f) * (0.75f + 0.5f * fTint);
+					for( int m=0; m<3; m++)
+						vHUE[m] = (pLEAF[m] * 0.75f + vCOLOR[m] * 0.25f) * fBright;
+				}
+				else
+				{
+					vTUFT.m_fHeight = 0.30f + 0.65f * fSize * fSize;
+					FLOAT fBright = max( min( fLuma / 0.32f, 1.2f), 0.5f) * (0.7f + 0.5f * fTint);
+					vHUE[0] = 0.33f * fBright;
+					vHUE[1] = 0.24f * fBright;
+					vHUE[2] = 0.15f * fBright;
+				}
+
+				vTUFT.m_vPOS = D3DXVECTOR3( x, GetHeight( x, 0.0f, z), z);
+				for( int m=0; m<3; m++)
+					vTUFT.m_vCOLOR[m] = vHUE[m] * vLIGHT[m];
+
+				// The large ones are seen from farther away.
+				vTUFT.m_fRank = nKind == TGROUNDCOVER_LEAF ? fRank : max( fRank * (1.0f - fSize * fSize * 0.8f), 0.0f);
+				pPATCH->m_vCOVER[nKind].push_back(vTUFT);
+			}
+		}
+	#undef COVER_RAND
+
+	for( int k=0; k<TGROUNDCOVER_COUNT; k++)
+		sort( pPATCH->m_vCOVER[k].begin(), pPATCH->m_vCOVER[k].end(), CompareTUFT);
+}
+
+// Rock where the ground is steep: soon on bare ground, later on grass.
+void CTachyonHUGEMAP::RenderROCK( LPTRENDERDEVICE pDevice)
+{
+	D3DXVECTOR3 vCENTER;
+	FLOAT fRadius;
+
+	if( !m_pGEOTEX || !pDevice->GetRockArea( &vCENTER, &fRadius) )
+		return;
+
+	FLOAT fTile = FLOAT(m_nTileLength);
+	FLOAT fPatch = FLOAT(TROCK_TILES) * fTile;
+	int nLength = m_nUnitLength / m_nCellCount;
+	int nRange = INT(fRadius / fPatch) + 1;
+	int nCX = INT(floorf(vCENTER.x / fPatch));
+	int nCZ = INT(floorf(vCENTER.z / fPatch));
+	int nBuild = 6;
+
+	for( int nRing=0; nRing<=nRange; nRing++)
+		for( int i=nCZ-nRing; i<=nCZ+nRing; i++)
+			for( int j=nCX-nRing; j<=nCX+nRing; j++)
+			{
+				if( (abs(i - nCZ) != nRing && abs(j - nCX) != nRing) || i < 1 || j < 1 )
+					continue;
+
+				FLOAT fDX = (FLOAT(j) + 0.5f) * fPatch - vCENTER.x;
+				FLOAT fDZ = (FLOAT(i) + 0.5f) * fPatch - vCENTER.z;
+				if( fDX * fDX + fDZ * fDZ > fRadius * fRadius )
+					continue;
+
+				UINT64 qwPATCH = (UINT64(m_dwID) << 32) | (UINT64(i) << 16) | UINT64(j);
+				if( pDevice->DrawRock( qwPATCH, NULL, fTile) || nBuild <= 0 )
+					continue;
+
+				// Only on ground that is loaded, with the tiles around it.
+				int nX0 = j * TROCK_TILES;
+				int nZ0 = i * TROCK_TILES;
+				BYTE bLoaded = TRUE;
+				for( int k=0; k<4; k++)
+				{
+					int nCellX = (nX0 + ((k & 1) ? TROCK_TILES + 2 : -2)) / nLength - m_nCellX;
+					int nCellZ = (nZ0 + ((k & 2) ? TROCK_TILES + 2 : -2)) / nLength - m_nCellZ;
+					if( nCellX < 0 || nCellX > 2 || nCellZ < 0 || nCellZ > 2 || m_bINDEX[nCellZ * 3 + nCellX] == 0xFF )
+						bLoaded = FALSE;
+				}
+				D3DLOCKED_RECT vGEO;
+				if( !bLoaded || FAILED(m_pGEOTEX->LockRect( 0, &vGEO, NULL, D3DLOCK_READONLY)) )
+					continue;
+
+				TROCKCORNER vCORNER[(TROCK_TILES + 3) * (TROCK_TILES + 3)];
+				for( int z=0; z<TROCK_TILES + 3; z++)
+					for( int x=0; x<TROCK_TILES + 3; x++)
+						GetRockCorner( pDevice, vGEO, nX0 + x - 1, nZ0 + z - 1, &vCORNER[z * (TROCK_TILES + 3) + x]);
+				m_pGEOTEX->UnlockRect(0);
+
+				pDevice->DrawRock( qwPATCH, vCORNER, fTile);
+				nBuild--;
+			}
+}
+
+void CTachyonHUGEMAP::GetRockCorner( LPTRENDERDEVICE pDevice,
+									 const D3DLOCKED_RECT& vGEO,
+									 int nX,
+									 int nZ,
+									 TROCKCORNER *pCORNER)
+{
+	FLOAT fTile = FLOAT(m_nTileLength);
+	FLOAT fX = FLOAT(nX) * fTile;
+	FLOAT fZ = FLOAT(nZ) * fTile;
+	int nLength = m_nUnitLength / m_nCellCount;
+
+	pCORNER->m_vPOS = D3DXVECTOR3( fX, GetHeight( fX, 0.0f, fZ), fZ);
+	pCORNER->m_vNORMAL = D3DXVECTOR3(
+		GetHeight( fX - fTile, 0.0f, fZ) - GetHeight( fX + fTile, 0.0f, fZ),
+		2.0f * fTile,
+		GetHeight( fX, 0.0f, fZ - fTile) - GetHeight( fX, 0.0f, fZ + fTile));
+	FLOAT fSlope = sqrtf( pCORNER->m_vNORMAL.x * pCORNER->m_vNORMAL.x + pCORNER->m_vNORMAL.z * pCORNER->m_vNORMAL.z) / (2.0f * fTile);
+	D3DXVec3Normalize( &pCORNER->m_vNORMAL, &pCORNER->m_vNORMAL);
+
+	// The ground there: the four tiles around it, each at its corner.
+	FLOAT vSOIL[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	FLOAT vBARE[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	int nCount = 0;
+
+	for( int k=0; k<4; k++)
+	{
+		const FLOAT *vLAYER[8];
+		FLOAT vALPHA[8][4];
+		FLOAT vCOLOR[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		int nLayer = GetTileLayers( pDevice, nX - (k & 1), nZ - (k >> 1), vLAYER, vALPHA);
+
+		if(!nLayer)
+			continue;
+		for( int l=0; l<nLayer; l++)
+		{
+			for( int m=0; m<4; m++)
+				vCOLOR[m] += (vLAYER[l][m] - vCOLOR[m]) * vALPHA[l][k];
+
+			FLOAT fBare = (1.0f - vLAYER[l][3]) * (l ? vALPHA[l][k] : 0.05f);
+			for( int m=0; m<3; m++)
+				vBARE[m] += vLAYER[l][m] * fBare;
+			vBARE[3] += fBare;
+		}
+		for( int m=0; m<4; m++)
+			vSOIL[m] += vCOLOR[m];
+		nCount++;
+	}
+
+	int nTexX = min( max( (nX - m_nCellX * nLength) * m_nTextureSize / m_nUnitLength, 0), m_nTextureSize - 1);
+	int nTexZ = min( max( (nZ - m_nCellZ * nLength) * m_nTextureSize / m_nUnitLength, 0), m_nTextureSize - 1);
+	WORD wTEXEL = LPWORD(LPBYTE(vGEO.pBits) + nTexZ * vGEO.Pitch)[nTexX];
+	FLOAT vLIGHT[3] = {
+		FLOAT((wTEXEL >> 11) & 0x1F) / 31.0f,
+		FLOAT((wTEXEL >> 5) & 0x3F) / 63.0f,
+		FLOAT(wTEXEL & 0x1F) / 31.0f };
+
+	for( int m=0; m<4 && nCount; m++)
+		vSOIL[m] /= FLOAT(nCount);
+
+	// Rock takes the color of the bare ground around, paler; grey where there is only grass.
+	static const FLOAT vGREY[3] = { 0.46f, 0.39f, 0.27f };
+	FLOAT fKnown = min( vBARE[3], 1.0f);
+	FLOAT vROCK[3];
+	for( int m=0; m<3; m++)
+		vROCK[m] = vBARE[3] > 0.001f ? vBARE[m] / vBARE[3] * fKnown + vGREY[m] * (1.0f - fKnown) : vGREY[m];
+	FLOAT fLuma = vROCK[0] * 0.3f + vROCK[1] * 0.59f + vROCK[2] * 0.11f;
+
+	for( int m=0; m<3; m++)
+	{
+		pCORNER->m_vROCK[m] = (vROCK[m] * 0.6f + fLuma * 0.4f) * 1.25f * vLIGHT[m];
+		pCORNER->m_vSOIL[m] = vSOIL[m] * vLIGHT[m];
+	}
+
+	pCORNER->m_fRock = nCount < 4 ? 0.0f : max(
+		(1.0f - vSOIL[3]) * SmoothStep( 0.45f, 0.75f, fSlope),
+		SmoothStep( 0.70f, 1.10f, fSlope) * 0.85f);
+}
+
+// FALSE while the ground there is not loaded.
+BYTE CTachyonHUGEMAP::BuildGRASS( LPTRENDERDEVICE pDevice,
+								  TGRASSPATCH *pPATCH,
+								  int nTileX,
+								  int nTileZ)
+{
+	int nLength = m_nUnitLength / m_nCellCount;
+	int nCellX = nTileX / nLength - m_nCellX;
+	int nCellZ = nTileZ / nLength - m_nCellZ;
+
+	if( nCellX < 0 || nCellX > 2 || nCellZ < 0 || nCellZ > 2 )
+		return FALSE;
+
+	BYTE bINDEX = m_bINDEX[nCellZ * 3 + nCellX];
+	if( bINDEX == 0xFF )
+		return FALSE;
+
+	D3DLOCKED_RECT vGEO;
+	if(FAILED(m_pGEOTEX->LockRect( 0, &vGEO, NULL, D3DLOCK_READONLY)))
+		return FALSE;
+
+	FLOAT fTile = FLOAT(m_nTileLength);
+	FLOAT fPatch = FLOAT(GRASS_TILES) * fTile;
+	FLOAT fMinY = 1.0e6f;
+	FLOAT fMaxY = -1.0e6f;
+
+	// The same grass every time: the numbers start from the place.
+	DWORD dwSeed = DWORD(nTileX) * 73856093 ^ DWORD(nTileZ) * 19349663;
+	#define GRASS_RAND (dwSeed = dwSeed * 1664525 + 1013904223, FLOAT(dwSeed >> 8) / 16777216.0f)
+
+	int nTuft = INT(m_fGrassDensity * fTile * fTile + 0.5f);
+	int nSide = max( INT(ceilf(sqrtf(FLOAT(nTuft)))), 1);
+
+	for( int i=0; i<GRASS_TILES; i++)
+		for( int j=0; j<GRASS_TILES; j++)
+		{
+			int nX = nTileX + j;
+			int nZ = nTileZ + i;
+			const FLOAT *vLAYER[8];
+			FLOAT vALPHA[8][4];
+			int nLayer = GetTileLayers( pDevice, nX, nZ, vLAYER, vALPHA);
+			BYTE bGrass = FALSE;
+
+			for( int l=0; l<nLayer; l++)
+				if( vLAYER[l][3] > 0.0f )
+					bGrass = TRUE;
+
+			if(!bGrass)
+				continue;
+
+			// No grass on rock faces.
+			FLOAT fBaseX = FLOAT(nX) * fTile;
+			FLOAT fBaseZ = FLOAT(nZ) * fTile;
+			FLOAT fH0 = GetHeight( fBaseX + 0.01f, 0.0f, fBaseZ + 0.01f);
+			FLOAT fHX = GetHeight( fBaseX + fTile * 0.99f, 0.0f, fBaseZ + 0.01f) - fH0;
+			FLOAT fHZ = GetHeight( fBaseX + 0.01f, 0.0f, fBaseZ + fTile * 0.99f) - fH0;
+			FLOAT fSlope = sqrtf( fHX * fHX + fHZ * fHZ) / fTile;
+
+			if( fSlope > 1.1f )
+				continue;
+
+			int nGeoX = (nX - m_nCellX * nLength) * m_nTextureSize / m_nUnitLength;
+			int nGeoZ = (nZ - m_nCellZ * nLength) * m_nTextureSize / m_nUnitLength;
+			int nGeoX1 = min( nGeoX + 1, m_nTextureSize - 1);
+			int nGeoZ1 = min( nGeoZ + 1, m_nTextureSize - 1);
+			WORD vTEXEL[4] = {
+				LPWORD(LPBYTE(vGEO.pBits) + nGeoZ * vGEO.Pitch)[nGeoX],
+				LPWORD(LPBYTE(vGEO.pBits) + nGeoZ * vGEO.Pitch)[nGeoX1],
+				LPWORD(LPBYTE(vGEO.pBits) + nGeoZ1 * vGEO.Pitch)[nGeoX],
+				LPWORD(LPBYTE(vGEO.pBits) + nGeoZ1 * vGEO.Pitch)[nGeoX1]};
+
+			// One in each square of a grid, so they spread evenly.
+			for( int k=0; k<nSide * nSide; k++)
+			{
+				FLOAT fX = (FLOAT(k % nSide) + GRASS_RAND) / FLOAT(nSide);
+				FLOAT fZ = (FLOAT(k / nSide) + GRASS_RAND) / FLOAT(nSide);
+				FLOAT fRand = GRASS_RAND;
+				FLOAT fSize = GRASS_RAND;
+				FLOAT fTint = GRASS_RAND;
+				FLOAT fRank = GRASS_RAND;
+				FLOAT vWEIGHT[4] = { (1.0f - fX) * (1.0f - fZ), fX * (1.0f - fZ), (1.0f - fX) * fZ, fX * fZ };
+
+				if( GRASS_RAND * FLOAT(nSide * nSide) >= m_fGrassDensity * fTile * fTile )
+					continue;
+
+				FLOAT vCOLOR[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				for( int l=0; l<nLayer; l++)
+				{
+					FLOAT fAlpha = 0.0f;
+					for( int m=0; m<4; m++)
+						fAlpha += vALPHA[l][m] * vWEIGHT[m];
+					for( int m=0; m<4; m++)
+						vCOLOR[m] += (vLAYER[l][m] - vCOLOR[m]) * fAlpha;
+				}
+
+				FLOAT fCover = vCOLOR[3] * min( max( (1.1f - fSlope) / 0.4f, 0.0f), 1.0f);
+				if( fRand >= fCover )
+					continue;
+
+				FLOAT vGROUND[3] = { 0.0f, 0.0f, 0.0f };
+				for( int m=0; m<4; m++)
+				{
+					vGROUND[0] += FLOAT((vTEXEL[m] >> 11) & 0x1F) / 31.0f * vWEIGHT[m];
+					vGROUND[1] += FLOAT((vTEXEL[m] >> 5) & 0x3F) / 63.0f * vWEIGHT[m];
+					vGROUND[2] += FLOAT(vTEXEL[m] & 0x1F) / 31.0f * vWEIGHT[m];
+				}
+
+				TGRASSTUFT vTUFT;
+				vTUFT.m_vPOS.x = fBaseX + fX * fTile;
+				vTUFT.m_vPOS.z = fBaseZ + fZ * fTile;
+				vTUFT.m_vPOS.y = GetHeight( vTUFT.m_vPOS.x, 0.0f, vTUFT.m_vPOS.z);
+				vTUFT.m_fHeight = (0.65f + 0.6f * fSize) * (0.45f + 0.55f * fCover);
+				for( int m=0; m<3; m++)
+					vTUFT.m_vCOLOR[m] = vCOLOR[m] * vGROUND[m] * (0.88f + 0.24f * fTint);
+				vTUFT.m_fRank = fRank;
+
+				fMinY = min( fMinY, vTUFT.m_vPOS.y);
+				fMaxY = max( fMaxY, vTUFT.m_vPOS.y);
+				pPATCH->m_vTUFT.push_back(vTUFT);
+			}
+		}
+	#undef GRASS_RAND
+
+	if( m_fCoverDensity > 0.0f )
+		BuildCOVER( pDevice, vGEO, pPATCH, nTileX, nTileZ);
+	m_pGEOTEX->UnlockRect(0);
+	for( int k=0; k<TGROUNDCOVER_COUNT; k++)
+		for( size_t n=0; n<pPATCH->m_vCOVER[k].size(); n++)
+		{
+			fMinY = min( fMinY, pPATCH->m_vCOVER[k][n].m_vPOS.y);
+			fMaxY = max( fMaxY, pPATCH->m_vCOVER[k][n].m_vPOS.y);
+		}
+	sort( pPATCH->m_vTUFT.begin(), pPATCH->m_vTUFT.end(), CompareTUFT);
+
+	if( fMinY > fMaxY )
+		fMinY = fMaxY = 0.0f;
+
+	pPATCH->m_vCENTER = D3DXVECTOR3(
+		FLOAT(nTileX) * fTile + fPatch / 2.0f,
+		(fMinY + fMaxY) / 2.0f,
+		FLOAT(nTileZ) * fTile + fPatch / 2.0f);
+	pPATCH->m_fRadius = sqrtf( fPatch * fPatch / 2.0f + (fMaxY - fMinY) * (fMaxY - fMinY) / 4.0f) + 1.0f;
+
+	return TRUE;
 }
 
 void CTachyonHUGEMAP::ResetVB( CD3DDevice *pDevice,

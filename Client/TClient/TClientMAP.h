@@ -46,13 +46,18 @@ public:
 	TOBJBLOCK m_vBIGOBJ[9];
 	VTBSP m_vTBSP[9];
 
-	TOBJBLOCK m_vTOBJ[TDRAWCELL_COUNT];
-	TOBJBLOCK m_vTNPC[TDRAWCELL_COUNT];
-	TSFXBLOCK m_vTSFX[TDRAWCELL_COUNT];
-	TSNDBLOCK m_vTSND[TDRAWCELL_COUNT];
+	TOBJBLOCK m_vTOBJ[TFARCELL_COUNT];		// large ones, the only ones far cells have
+	TOBJBLOCK m_vTSMALL[TFARCELL_COUNT];
+	TOBJBLOCK m_vTNPC[TFARCELL_COUNT];
+	TSFXBLOCK m_vTSFX[TFARCELL_COUNT];
+	TSNDBLOCK m_vTSND[TFARCELL_COUNT];
 
-	WORD m_vTCELL[TDRAWCELL_COUNT];
-	BYTE m_vLOCK[TDRAWCELL_COUNT];
+	WORD m_vTCELL[TFARCELL_COUNT];
+	BYTE m_vLOCK[TFARCELL_COUNT];
+	BYTE m_vNEAR[TFARCELL_COUNT];			// has everything, not only the large objects
+	DWORD m_vFARTICK[TFARCELL_COUNT];
+	DWORD m_dwFarFRAME;
+	BYTE m_bFarPENDING;
 	BYTE m_vUNIT[9];
 
 public:
@@ -81,6 +86,7 @@ public:
 	MAPOBJECT m_mapTLAVA;
 
 	VTOBJBASE m_vTDRAWGATE;
+	VTOBJBASE m_vTSHADOWOBJ;		// out of view, drawn only into the shadow map
 	VTOBJBASE m_vTCOLLNPC;
 
 	LISTTOBJBASE m_vTDRAW;
@@ -262,6 +268,18 @@ public:
 		LPTSFXBLOCK pTSFX,
 		LPTSNDBLOCK pTSND);
 
+	BYTE IsLargeOBJ( LPMAPOBJ pMAPOBJ);
+	static int GetFarDIST( WORD wINDEX);
+	void LoadMAPOBJ(
+		CD3DDevice *pDevice,
+		LPMAPMAPOBJ pTMAPOBJ,
+		LPTOBJBLOCK pTOBJ,
+		BYTE bLARGE);
+
+	void ClearFarCELL(
+		WORD wCELL,
+		BYTE bNearONLY);
+
 	void ClearMAPOBJ(
 		LPTOBJBLOCK pTOBJ,
 		LPTOBJBLOCK pTNPC,
@@ -271,7 +289,8 @@ public:
 	void CheckMAPOBJ(
 		CD3DDevice *pDevice,
 		LPD3DXVECTOR3 pPOS,
-		BYTE bUPDATE);
+		BYTE bUPDATE,
+		BYTE bLoadNOW);
 	void CheckUNIT( BYTE bUPDATE);
 
 	void CalcMAPOBJ(
@@ -415,7 +434,8 @@ public:
 		CD3DDevice *pDevice,
 		CTClientObjBase *pTOBJ,
 		CTClientCAM *pCamera,
-		DWORD dwTick);
+		DWORD dwTick,
+		BYTE bNEAR = TRUE);
 
 	void ResetVisibleOBJ(
 		CD3DDevice *pDevice,

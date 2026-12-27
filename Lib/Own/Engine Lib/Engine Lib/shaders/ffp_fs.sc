@@ -1,4 +1,4 @@
-$input v_color0, v_color1, v_texcoord0, v_texcoord1, v_fog
+$input v_color0, v_color1, v_texcoord0, v_texcoord1, v_fog, v_world, v_normal
 
 // Direct3D 9 fixed-function pixel processing for the bgfx backend: four
 // texture stages (D3DTOP operations on D3DTA arguments), specular add, fog and
@@ -23,6 +23,10 @@ uniform vec4 u_tStage[16];
 // [4] LOD bias per stage
 // [5-8] D3DTSS_CONSTANT per stage
 uniform vec4 u_tPS[9];
+
+#if RELIEF
+#include "ffp_relief.sh"
+#endif
 
 vec4 stageArg( float fSelect, float fModifier, vec4 vDiffuse, vec4 vCurrent, vec4 vTexture, vec4 vSpecular, vec4 vConstant)
 {
@@ -115,7 +119,7 @@ bool usesTexture( vec4 vOp)
 	return isTexture(vOp.y) || isTexture(vOp.z);
 }
 
-vec4 sampleStage( int nStage, vec4 vCoord01, vec4 vCoord23)
+vec4 sampleStage( int nStage, vec4 vCoord01, vec4 vCoord23, vec3 vWorld, vec3 vNormal)
 {
 	vec4 vBound = u_tPS[3];
 	vec4 vBias = u_tPS[4];
@@ -123,8 +127,13 @@ vec4 sampleStage( int nStage, vec4 vCoord01, vec4 vCoord23)
 	// A stage without a texture is not sampled: usesTexture skips it.
 	vec4 vWhite = vec4( 1.0, 1.0, 1.0, 1.0);
 
+#if RELIEF
+	if( nStage == 0 )
+		return vBound.x > 0.5 ? reliefTexture( vCoord01.xy, vWorld, vNormal, vBias.x) : vWhite;
+#else
 	if( nStage == 0 )
 		return vBound.x > 0.5 ? texture2DBias( s_tex0, vCoord01.xy, vBias.x) : vWhite;
+#endif
 	if( nStage == 1 )
 		return vBound.y > 0.5 ? texture2DBias( s_tex1, vCoord01.zw, vBias.y) : vWhite;
 	if( nStage == 2 )
@@ -150,7 +159,7 @@ void main()
 		if( vColorOp.x < 1.5 )
 			break;
 
-		vec4 vTexture = sampleStage( i, v_texcoord0, v_texcoord1);
+		vec4 vTexture = sampleStage( i, v_texcoord0, v_texcoord1, v_world, v_normal);
 		vec4 vBound = u_tPS[3];
 		bool bBound = (i == 0 ? vBound.x : i == 1 ? vBound.y : i == 2 ? vBound.z : vBound.w) > 0.5;
 		vec4 vConstant = u_tPS[5 + i];

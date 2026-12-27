@@ -186,6 +186,7 @@ public:
 	static CTachyonMedia *m_pMedia;
 	static FLOAT m_fMipFactor;
 	static DWORD m_dwBlend;
+	static BYTE m_bShadowOnly;		// drawn for the shadow map alone: no sounds and effects
 
 public:
 	LPD3DXQUATERNION m_pBlendKEY;

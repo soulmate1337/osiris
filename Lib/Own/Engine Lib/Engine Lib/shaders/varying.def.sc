@@ -3,6 +3,8 @@ vec4 v_color1    : COLOR1    = vec4(0.0, 0.0, 0.0, 0.0);
 vec4 v_texcoord0 : TEXCOORD0 = vec4(0.0, 0.0, 0.0, 0.0);
 vec4 v_texcoord1 : TEXCOORD1 = vec4(0.0, 0.0, 0.0, 0.0);
 float v_fog      : TEXCOORD2 = 1.0;
+vec3 v_world     : TEXCOORD3 = vec3(0.0, 0.0, 0.0);
+vec3 v_normal    : TEXCOORD4 = vec3(0.0, 0.0, 0.0);
 
 vec4 a_position  : POSITION;
 vec4 a_weight    : BLENDWEIGHT;

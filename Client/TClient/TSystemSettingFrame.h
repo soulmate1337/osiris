@@ -16,6 +16,11 @@ public:
 	TScroll 	*m_pTSNDSLIDE[TSOUND_OPTION_COUNT];
 
 	TScroll		*m_pTRANGESLIDE;
+	TComponent	*m_pTRANGETEXT;
+
+	// Not in TClientCmd.tif: made of copies, below the other settings.
+	TScroll		*m_pTFOGSLIDE;
+	TComponent	*m_pTFOGTEXT;
 
 	LPBYTE 		m_pTSNDENABLE[TSOUND_OPTION_COUNT];
 	LPBYTE 		m_pTSNDVOLUME[TSOUND_OPTION_COUNT];
@@ -37,6 +42,8 @@ public:
 
 public:
 	void UpdateUI( CD3DDevice *pDevice);
+	void UpdateRangeTEXT();
+	void ApplyFOG();			// the slider is in the foot, which both tabs show
 
 public:
 	CTSystemSettingFrame(TComponent *pParent, FRAMEDESC_SHAREDPTR pDesc, CD3DDevice *pDevice);
