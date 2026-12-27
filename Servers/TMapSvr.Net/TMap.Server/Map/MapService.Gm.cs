@@ -68,7 +68,8 @@ public sealed partial class MapService
 
     private const uint OperatorMoneyMax = 100_000;
 
-    /// <summary>Not in the C++: an operator's line <c>!gold n</c>, <c>!silver n</c> or <c>!copper n</c> gives it that money. TRUE when the
+    /// <summary>Not in the C++: an operator's line <c>!gold n</c>, <c>!silver n</c> or <c>!copper n</c> gives it that money, and
+    /// <c>!item id [grade or count]</c> that item (<see cref="OperatorItem"/>). TRUE when the
     /// line was such a command: nobody else sees it. Anyone who is not an operator gets told so, with the character's id and name.</summary>
     private bool OperatorCommand(ClientSession s, Character ch, string talk)
     {
@@ -76,7 +77,8 @@ public sealed partial class MapService
         if (talk.Length > 8 && talk[8] == '!' && talk.AsSpan(0, 8).IndexOfAnyExcept("0123456789ABCDEFabcdef") < 0) talk = talk[8..];
 
         string[] words = talk.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length != 2) return false;
+        bool item = words.Length is >= 1 and <= 3 && words[0].Equals("!item", StringComparison.OrdinalIgnoreCase);
+        if (words.Length != 2 && !item) return false;
         long unit = words[0].ToLowerInvariant() switch
         {
             "!gold" => (long)Character.MoneyMultiply * Character.MoneyMultiply,
@@ -84,14 +86,15 @@ public sealed partial class MapService
             "!copper" => 1,
             _ => 0,
         };
-        if (unit == 0) return false;
+        if (unit == 0 && !item) return false;
         if (!s.IsMain || !IsOperator(ch.CharId))
         {
             string why = $"{words[0]}: not an operator (character {ch.CharId} \"{ch.Name}\", {_templates.Operators.Count} operators)";
             _log.LogInformation("{Why}", why);
-            s.Send(BuildCS_CHAT_ACK(ChatGroup.Near, s.CharId, ch.Name, NetString(why)));
+            TellOperator(s, ch, why);
             return true;
         }
+        if (item) { OperatorItem(s, ch, words); return true; }
         if (!uint.TryParse(words[1], out uint amount) || amount is 0 or > OperatorMoneyMax) return true;
 
         ch.EarnMoney(amount * unit);
@@ -99,6 +102,43 @@ public sealed partial class MapService
         _log.LogInformation("Operator {Char} took {Amount} {Unit}.", ch.CharId, amount, words[0][1..]);
         return true;
     }
+
+    /// <summary><c>!item id [n]</c>: the item straight into the operator's bags, at full durability. For an item that can be upgraded
+    /// <c>n</c> is its grade (0-24; from 17 on with a glow, as an upgrade gives it), for any other the count (1-255). The answer
+    /// only the operator sees says what came of it.</summary>
+    private void OperatorItem(ClientSession s, Character ch, string[] words)
+    {
+        if (words.Length < 2 || !ushort.TryParse(words[1], out ushort id))
+        {
+            TellOperator(s, ch, "!item <id> [grade 0-24, or count for items without a grade]");
+            return;
+        }
+        if (_templates.Item(id) is not { } t) { TellOperator(s, ch, $"!item: there is no item {id}"); return; }
+
+        bool graded = t.CanGrade != 0;
+        byte n = graded ? (byte)0 : (byte)1;
+        if (words.Length == 3 && (!byte.TryParse(words[2], out n) || (graded ? n > ItemLevelMax : n == 0)))
+        {
+            TellOperator(s, ch, graded ? $"!item: the grade of item {id} goes from 0 to {ItemLevelMax}" : $"!item: item {id} has no grade, its count goes from 1 to 255");
+            return;
+        }
+
+        var item = new Item { TemplateId = id, Template = t, Count = graded ? (byte)1 : n, Level = graded ? n : (byte)0, DuraMax = t.DuraMax, DuraCur = t.DuraMax };
+        if (item.Level >= MinGradeEffectLevel && t.Kind != IkBack) item.GradeEffect = (byte)(Rand() % (IeCount - 1) + 1);
+        LinkItemAttr(item);
+        var one = new[] { item };
+        if (!CanPush(ch, one)) { TellOperator(s, ch, "!item: your bags are full"); return; }
+
+        byte count = item.Count;
+        PushTItem(s, one);
+        CheckQuest(s, 0, ch.PosX, ch.PosY, ch.PosZ, id, QttGetItem, TtGetItem, count);
+        TellOperator(s, ch, graded ? $"!item: item {id} +{n}" : $"!item: item {id} x{count}");
+        _log.LogInformation("Operator {Char} took item {Item} +{Level} x{Count}.", ch.CharId, id, item.Level, count);
+    }
+
+    /// <summary>A line only the operator sees.</summary>
+    private void TellOperator(ClientSession s, Character ch, string text)
+        => s.Send(BuildCS_CHAT_ACK(ChatGroup.Near, s.CharId, ch.Name, NetString(text)));
 
     /// <summary>C++ <c>OnCS_CMMOVETOUSER_REQ</c> → <c>SendCT_USERPOSITION_ACK</c>: the world asks the player's map where it is, and
     /// moves the GM there (<c>MW_USERPOSITION_REQ</c> → <c>CT_USERMOVE_ACK</c>).</summary>
