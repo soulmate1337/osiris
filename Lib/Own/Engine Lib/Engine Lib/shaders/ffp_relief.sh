@@ -9,13 +9,15 @@ SAMPLER2D(s_detail, 4);
 // [0] relief, depth of the parallax in world units (0 off), fine detail, sharpness
 // [1] direction to the sun, mip bias
 // [2] distance where the parallax ends, strength of the light on leaves (0: no leaves),
-//     strength of the light on the rim (0: none), -
-// [3] leaves: middle of the crown relative to the camera, its radius
+//     strength of the light on the rim (0: none), shine of bodies (0: not a body)
+// [3] leaves: middle of the crown relative to the camera, its radius (below 0: the leaves are
+//     shapes of their own, nothing is cut out of the texture)
 // [4] leaves: tint of this tree, how green they are
 // [5] objects: camera, how much of the ground they get at their foot (0: none)
 // [6] terrain tiles per world unit, 1 / tiles of the ground map, light of the ground, strength
 //     of the shadow the relief of the ground casts on itself
-uniform vec4 u_tRelief[7];
+// [7] how often the size of the texture was doubled against the game's own (Data/HD)
+uniform vec4 u_tRelief[8];
 
 // The ground around the camera, one texel for each corner of its tiles, repeating: its color
 // and its height.
@@ -35,8 +37,11 @@ float reliefLight( vec3 vNormal, vec3 vView)
 
 // The texture of stage 0 with its relief, lit. vWorld is relative to the camera, fBias is
 // the stage's mip bias.
-vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
+// vTilt is what the relief adds to the normal.
+vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias, out vec3 vTilt)
 {
+	vTilt = vec3( 0.0, 0.0, 0.0);
+
 	vec3 vDPX = dFdx(vWorld);
 	vec3 vDPY = dFdy(vWorld);
 	vec2 vDUX = dFdx(vUV);
@@ -64,6 +69,10 @@ vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
 		vNormal = -vNormal;
 
 	vec2 vSize = vec2(textureSize( s_tex0, 0));
+
+	// The finer textures (Data/HD) keep the relief and the grain of the game's own.
+	float fFiner = u_tRelief[7].x;
+	vSize *= exp2(-fFiner);
 	vec2 vTexelX = vDUX * vSize;
 	vec2 vTexelY = vDUY * vSize;
 
@@ -71,6 +80,7 @@ vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
 	float fTexels = min( dot( vTexelX, vTexelX), dot( vTexelY, vTexelY));
 	float fMag = 0.5 * log2( max( fTexels, 1e-8));
 	float fLod = max( fMag, 0.0);
+	float fTexLod = fLod + fFiner;
 	float fNoV = max( dot( vNormal, vEye), 0.0);
 	vec2 vCoord = vUV;
 	float fShade = 1.0;
@@ -83,14 +93,14 @@ vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
 	{
 		vec3 vAlong = (vNormal * fNoV - vEye) / max( fNoV, 0.25) * fDepth;
 		vec2 vStep = vec2( dot( vAlong, vU) / (fU * fU), dot( vAlong, vV) / (fV * fV)) / 12.0;
-		float fFlat = reliefHeight( vUV, 6.0);
+		float fFlat = reliefHeight( vUV, 6.0 + fFiner);
 		float fLevel = 1.0;
 		float fPrev = 1.0;
 		float fHeight = 1.0;
 
 		for( int i=0; i<12; i++)
 		{
-			fHeight = clamp( 0.5 + (reliefHeight( vCoord, fLod + 0.7) - fFlat) * 2.2, 0.0, 1.0);
+			fHeight = clamp( 0.5 + (reliefHeight( vCoord, fTexLod + 0.7) - fFlat) * 2.2, 0.0, 1.0);
 			if( fHeight >= fLevel )
 				break;
 
@@ -110,13 +120,13 @@ vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
 		{
 			vec3 vRay = (u_tRelief[1].xyz - vNormal * fSunUp) / max( fSunUp, 0.35) * fDepth;
 			vec2 vToSun = vec2( dot( vRay, vU) / (fU * fU), dot( vRay, vV) / (fV * fV)) / 6.0;
-			float fStart = clamp( 0.5 + (reliefHeight( vCoord, fLod + 0.7) - fFlat) * 2.2, 0.0, 1.0);
+			float fStart = clamp( 0.5 + (reliefHeight( vCoord, fTexLod + 0.7) - fFlat) * 2.2, 0.0, 1.0);
 			float fBlock = 0.0;
 
 			for( int j=1; j<=5; j++)
 			{
 				float fRay = fStart + float(j) / 6.0;
-				float fGround = clamp( 0.5 + (reliefHeight( vCoord + vToSun * float(j), fLod + 0.7) - fFlat) * 2.2, 0.0, 1.0);
+				float fGround = clamp( 0.5 + (reliefHeight( vCoord + vToSun * float(j), fTexLod + 0.7) - fFlat) * 2.2, 0.0, 1.0);
 				fBlock = max( fBlock, (fGround - fRay) * (1.0 - float(j) / 8.0));
 			}
 			fShade = 1.0 - u_tRelief[6].w * clamp( fBlock * 4.0, 0.0, 1.0) * fNear;
@@ -128,12 +138,12 @@ vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
 	// Sharper: away from the blurred texture. By the brightness alone, or the wrong colors in
 	// the blocks of a compressed texture would show.
 	float fLuma = dot( vColor.xyz, vec3( 0.3, 0.59, 0.11));
-	float fSharp = clamp( (fLuma - reliefHeight( vCoord, fLod + 1.6)) * u_tRelief[0].w, -0.16, 0.16);
+	float fSharp = clamp( (fLuma - reliefHeight( vCoord, fTexLod + 1.6)) * u_tRelief[0].w, -0.16, 0.16);
 	vColor.xyz *= clamp( (fLuma + fSharp) / max( fLuma, 0.02), 0.45, 1.7);
 
 	// The slope of the brightness, over a bit more than one texel or pixel.
 	vec2 vD = 1.3 * exp2(fLod) / vSize;
-	float fSlopeLod = fLod + 0.5;
+	float fSlopeLod = fTexLod + 0.5;
 	float fL = reliefHeight( vCoord - vec2( vD.x, 0.0), fSlopeLod);
 	float fR = reliefHeight( vCoord + vec2( vD.x, 0.0), fSlopeLod);
 	float fT = reliefHeight( vCoord - vec2( 0.0, vD.y), fSlopeLod);
@@ -153,7 +163,8 @@ vec4 bumpTexture( vec2 vUV, vec3 vWorld, float fBias)
 	vSlope = vSlope * u_tRelief[0].x * 5.0;
 	vSlope /= max( 1.0, length(vSlope) / 1.4);
 
-	vec3 vBump = normalize( vNormal - vU / fU * vSlope.x - vV / fV * vSlope.y);
+	vTilt = -(vU / fU * vSlope.x + vV / fV * vSlope.y);
+	vec3 vBump = normalize( vNormal + vTilt);
 	float fLight = reliefLight( vBump, vEye) / reliefLight( vNormal, vEye);
 
 	vColor.xyz *= clamp( fLight, 0.45, 1.75) * fShade;
@@ -186,7 +197,7 @@ vec3 groundTexture( vec3 vColor, vec3 vWorld)
 // stand for: light outside, dark inside, and the sun shines through the edge.
 vec4 leafTexture( vec4 vColor, vec3 vWorld)
 {
-	vec3 vOut = (vWorld - u_tRelief[3].xyz) / u_tRelief[3].w;
+	vec3 vOut = (vWorld - u_tRelief[3].xyz) / abs(u_tRelief[3].w);
 	float fOut = length(vOut);
 	vec3 vNormal = normalize( vOut + vec3( 0.0, 0.3, 0.0));
 	vec3 vLook = normalize(vWorld);
@@ -205,6 +216,8 @@ vec4 leafTexture( vec4 vColor, vec3 vWorld)
 	vec3 vFace = cross( dFdx(vWorld), dFdy(vWorld));
 	float fFacing = abs( dot( vFace, vLook)) / max( length(vFace), 1e-9);
 	fAlpha *= smoothstep( 0.10, 0.34, fFacing + (1.0 - fAlpha) * 0.1);
+	if( u_tRelief[3].w < 0.0 )
+		fAlpha = vColor.w;
 
 	return vec4( clamp( mix( vColor.xyz, vLit, u_tRelief[2].y), 0.0, 1.0), fAlpha);
 }
@@ -233,9 +246,74 @@ vec3 rimTexture( vec3 vColor, vec3 vWorld, vec3 vNormal)
 	return clamp( vColor * (1.0 + vRim * 1.6) + vRim * 0.30, 0.0, 1.0);
 }
 
+// Characters, monsters and mounts. The game lights them at the corners of the mesh and has one
+// material for everything. What a texel is made of is guessed from its color: steel is bright
+// and grey, gold bright and yellow, skin is pale and warm. The light of the game is multiplied
+// over the result.
+vec3 bodyTexture( vec3 vColor, vec3 vWorld, vec3 vNormal, vec3 vTilt)
+{
+	float fLength = length(vNormal);
+	if( fLength < 0.0001 )
+		return vColor;
+
+	vec3 n = vNormal / fLength;
+	vec3 vEye = -normalize(vWorld);
+	vec3 vFace = cross( dFdx(vWorld), dFdy(vWorld));
+	vFace *= dot( vFace, vEye) < 0.0 ? -1.0 : 1.0;
+	n *= dot( vFace, n) < 0.0 ? -1.0 : 1.0;
+	n = normalize( n + vTilt * 0.7);
+
+	float fShine = u_tRelief[2].w;
+	float fHigh = max( vColor.x, max( vColor.y, vColor.z));
+	float fLow = min( vColor.x, min( vColor.y, vColor.z));
+	float fSat = (fHigh - fLow) / max( fHigh, 0.02);
+	float fLuma = dot( vColor, vec3( 0.3, 0.59, 0.11));
+
+	float fCool = smoothstep( -0.05, 0.03, vColor.z - vColor.x);
+	float fSteel = (1.0 - smoothstep( 0.12, 0.34, fSat)) * mix( 0.35, 1.0, fCool);
+	float fGold = 0.7 * smoothstep( 0.58, 0.76, fSat) * smoothstep( 0.02, 0.10, vColor.y - vColor.z) * smoothstep( 0.0, 0.05, vColor.x - vColor.y) * smoothstep( 0.55, 0.72, vColor.y / max( vColor.x, 0.02));
+	float fMetal = max( fSteel, fGold) * smoothstep( 0.16, 0.50, fLuma);
+	float fSkin = smoothstep( 0.03, 0.10, vColor.x - vColor.y) * smoothstep( 0.0, 0.05, vColor.y - vColor.z) * (1.0 - smoothstep( 0.42, 0.58, fSat)) * smoothstep( 0.32, 0.55, fLuma) * (1.0 - fMetal);
+
+	float fNoV = clamp( dot( n, vEye), 0.0, 1.0);
+	float fNoL = dot( n, u_tRelief[1].xyz);
+	float fFresnel = pow( 1.0 - fNoV, 5.0);
+
+	// Light from above, and what the ground throws back.
+	vec3 vForm = mix( vec3( 0.80, 0.78, 0.74), vec3( 1.10, 1.12, 1.16), n.y * 0.5 + 0.5);
+
+	// Light goes a little way into skin: its shadow starts late and is red at the edge.
+	float fEdge = smoothstep( -0.45, 0.05, fNoL) * (1.0 - smoothstep( 0.05, 0.55, fNoL));
+	vForm += vec3( 0.16, 0.035, 0.01) * fEdge * fSkin;
+
+	// The sun as a highlight, small on metal and wide on cloth and skin.
+	float fRough = mix( mix( 0.62, 0.48, fSkin), 0.34, fMetal);
+	float a2 = fRough * fRough * fRough * fRough;
+	vec3 vHalf = normalize( u_tRelief[1].xyz + vEye);
+	float fNoH = clamp( dot( n, vHalf), 0.0, 1.0);
+	float d = fNoH * fNoH * (a2 - 1.0) + 1.0;
+	float fSpec = min( a2 / (d * d) * 0.08, 1.6) * smoothstep( 0.0, 0.25, fNoL);
+
+	// The world around as a mirror: ground, a bright horizon, sky.
+	vec3 r = reflect( -vEye, n);
+	vec3 vAround = mix( vec3( 0.20, 0.17, 0.12), u_tRelief[3].xyz, smoothstep( -0.25, 0.12, r.y));
+	vAround = mix( vAround, u_tRelief[4].xyz, smoothstep( 0.10, 0.75, r.y));
+
+	vec3 vMirror = mix( vec3( 0.04, 0.04, 0.04), vColor * 1.25, fMetal);
+	vec3 vShine = (vMirror + (1.0 - vMirror) * fFresnel * mix( 0.12, 0.6, fMetal));
+	vec3 vResult = vColor * mix( vec3( 1.0, 1.0, 1.0), vForm, min( fShine, 1.0)) * (1.0 - 0.38 * fMetal * min( fShine, 1.0));
+
+	vResult += (vShine * vAround * mix( 0.45, 0.85, fMetal) + (vShine + 0.05) * vec3( 1.0, 0.94, 0.82) * fSpec * mix( 0.8, 2.4, fMetal)) * fShine;
+	return clamp( vResult, 0.0, 1.0);
+}
+
 vec4 reliefTexture( vec2 vUV, vec3 vWorld, vec3 vNormal, float fBias)
 {
-	vec4 vColor = bumpTexture( vUV, vWorld, fBias);
+	vec3 vTilt;
+	vec4 vColor = bumpTexture( vUV, vWorld, fBias, vTilt);
+
+	if( u_tRelief[2].w > 0.0 )
+		vColor.xyz = bodyTexture( vColor.xyz, vWorld, vNormal, vTilt);
 
 	if( u_tRelief[2].z > 0.0 )
 		vColor.xyz = rimTexture( vColor.xyz, vWorld, vNormal);

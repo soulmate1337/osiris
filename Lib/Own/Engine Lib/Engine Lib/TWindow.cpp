@@ -5,6 +5,7 @@
 #include "StdAfx.h"
 #include <windowsx.h>
 #include <algorithm>
+#include "TClientLog.h"
 #include <SDL3/SDL.h>
 
 #define TWINDOW_PROP				"TachyonWnd"
@@ -632,7 +633,7 @@ void CTWindow::Dispatch( const SDL_Event& event)
 
 	case SDL_EVENT_WINDOW_FOCUS_GAINED		: OnActivate( WA_ACTIVE, NULL, FALSE); break;
 	case SDL_EVENT_WINDOW_FOCUS_LOST		: OnActivate( WA_INACTIVE, NULL, IsIconic()); break;
-	case SDL_EVENT_WINDOW_CLOSE_REQUESTED	: DestroyWindow(); break;
+	case SDL_EVENT_WINDOW_CLOSE_REQUESTED	: TClientLog("the window was asked to close"); DestroyWindow(); break;
 	}
 
 	m_vCURRENT = vPREV;

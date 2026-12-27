@@ -32,6 +32,10 @@ public:
 	virtual HRESULT UnlockRect( UINT Level) = 0;
 	virtual void GenerateMipSubLevels() = 0;
 
+	// For a texture in place of a coarser one of the game (CT3DTexture::LoadHD): how often its
+	// size was doubled. The relief is made for the coarser one.
+	FLOAT m_fFiner = 0.0f;
+
 protected:
 	virtual ~CTTexture() {}
 };

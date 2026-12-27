@@ -22,8 +22,14 @@ set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
 set(BGFX_CUSTOM_TARGETS OFF CACHE BOOL "" FORCE)
 set(BGFX_CONFIG_VIDEO OFF CACHE BOOL "" FORCE)
-# The engine calls the render layer from its main thread and its loader thread itself.
-set(BGFX_CONFIG_MULTITHREADED OFF CACHE BOOL "" FORCE)
+# Windows: bgfx hands the draw calls to the driver in a thread of its own, while the game
+# prepares the next frame. The engine presents from its main thread and its loader thread, one
+# after the other. Elsewhere it stays in one thread: the OpenGL context moves with it.
+if(WIN32)
+    set(BGFX_CONFIG_MULTITHREADED ON CACHE BOOL "" FORCE)
+else()
+    set(BGFX_CONFIG_MULTITHREADED OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory("${TCLIENT_LIB_3RD}/bgfx.cmake" bgfx EXCLUDE_FROM_ALL)
 # Each text string of the engine is its own texture: a busy town goes past bgfx's 4096.
 target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_TEXTURES=16384)

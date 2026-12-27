@@ -136,11 +136,17 @@ CTClientApp::CTClientApp()
 
 CTClientApp theApp;
 
+#include "TClientLog.h"
+
 // The entry point (MFC's own WinMain is not used any more).
 #ifdef _WIN32
 int APIENTRY _tWinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmdLine, int nCmdShow)
 {
-	return CTachyonApp::Main( hInstance, lpCmdLine, nCmdShow);
+	TClientLog("start");
+	int nResult = CTachyonApp::Main( hInstance, lpCmdLine, nCmdShow);
+	TClientLog( "end, code %d", nResult);
+
+	return nResult;
 }
 #else
 // The command line as WinMain gets it: the arguments after the program, separated by spaces.
@@ -1230,6 +1236,7 @@ BYTE CTClientApp::MainProc()
 	{
 		if( bEVENT == TWINDOW_QUIT )
 		{
+			TClientLog( "quit, protection message %d", int(m_bHackMSG));
 			switch(m_bHackMSG)
 			{
 			case TMP_HACK_TIMEOUT	:

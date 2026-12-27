@@ -9,14 +9,15 @@ SAMPLER2D(s_pColor, 0);
 SAMPLER2D(s_pBloom, 1);
 
 // [0] bloom, exposure, contrast, saturation
-// [1] warmth, -, -, -
+// [1] warmth, where the shoulder begins, -, -
 uniform vec4 u_pGrade[2];
 
 vec3 shoulder( vec3 c)
 {
-	// Unchanged up to 0.8, then ever flatter: 1 gives 0.93, 2 gives 1.
-	vec3 t = max( c - 0.8, 0.0) / 0.2;
-	return min( c, vec3( 0.8, 0.8, 0.8)) + 0.2 * (1.0 - exp(-t));
+	// Unchanged up to there, then ever flatter: from 0.8, 1 gives 0.93, 2 gives 1.
+	float s = u_pGrade[1].y;
+	vec3 t = max( c - s, 0.0) / (1.0 - s);
+	return min( c, vec3( s, s, s)) + (1.0 - s) * (1.0 - exp(-t));
 }
 
 void main()

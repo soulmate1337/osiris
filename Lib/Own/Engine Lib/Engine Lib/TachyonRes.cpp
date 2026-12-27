@@ -1,5 +1,6 @@
 ﻿#include "StdAfx.h"
 #include <iostream>
+#include <set>
 #include "TBufferedFile.h"
 
 CD3DDevice *CTachyonRes::m_pDEVICE = NULL;
@@ -825,8 +826,47 @@ void CTachyonRes::LockSFX( LPSFX pSFX)
 			pSFX->m_pANISRC->m_vAni[i]->m_pAni->Lock(&m_vANIFILE);
 }
 
+// The finer textures there are: Data\HD\<ID in hex>.dds, made by Tools\HDTextures. Switched off by
+// HighResTextures=0 in GraphicsPoC.ini. The 32 bit client does not have the memory for them.
+static void FindHDTextures( std::set<DWORD>& vHD)
+{
+#ifdef _WIN64
+	const char *pINI = getenv("TCLIENT_GRAPHICS_INI");
+	FILE *pFILE = fopen( pINI ? pINI : "GraphicsPoC.ini", "r");
+	if(!pFILE)
+		return;
+
+	char szLine[256];
+	int nOn = 1;
+	int nEnabled = 0;
+	while(fgets( szLine, sizeof(szLine), pFILE))
+	{
+		sscanf( szLine, " HighResTextures = %d", &nOn);
+		sscanf( szLine, " Enabled = %d", &nEnabled);
+	}
+	fclose(pFILE);
+	if( !nOn || !nEnabled )
+		return;
+
+	WIN32_FIND_DATAA vFIND;
+	HANDLE hFind = FindFirstFileA( ".\\Data\\HD\\*.dds", &vFIND);
+	if( hFind == INVALID_HANDLE_VALUE )
+		return;
+	do
+	{
+		DWORD dwID = strtoul( vFIND.cFileName, NULL, 16);
+		if(dwID)
+			vHD.insert(dwID);
+	} while(FindNextFileA( hFind, &vFIND));
+	FindClose(hFind);
+#endif
+}
+
 void CTachyonRes::LoadTEX( CString strGroupID)
 {
+	std::set<DWORD> vHD;
+	FindHDTextures(vHD);
+
 	CString strINDEX;
 
 	int nTotal = 0;
@@ -859,6 +899,8 @@ void CTachyonRes::LoadTEX( CString strGroupID)
 		MAPRES::iterator finder = pTRESDATA[dwFileID].find(dwPOS);
 		if( finder != pTRESDATA[dwFileID].end() )
 		{
+			if( vHD.count(dwID) && !m_bUseNullTex )
+				((CT3DTexture *) (*finder).second)->m_dwHD = dwID;
 			m_mapTEXSRC.insert( MAPRES::value_type( dwID, (*finder).second));
 			pTRESDATA[dwFileID].erase(finder);
 		}

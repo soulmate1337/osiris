@@ -1,5 +1,14 @@
 #include "StdAfx.h"
 
+#include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
 void CT3DTexture::SaveImageFile(LPCSTR strFileName, D3DXIMAGE_FILEFORMAT destFormat, LPTTEXTURE pTEX)
 {
 	//	LPTTEXTURE pTEX = GetTEX();
@@ -12,6 +21,7 @@ void CT3DTexture::SaveImageFile(LPCSTR strFileName, D3DXIMAGE_FILEFORMAT destFor
 
 CT3DTexture::CT3DTexture()
 {
+	m_dwHD = 0;
 	m_bEnabled = FALSE;
 	m_pTDATA = NULL;
 }
@@ -21,8 +31,190 @@ CT3DTexture::~CT3DTexture()
 	ReleaseDATA();
 }
 
+// Reads the files of the finer textures in a thread of its own. Until one is there the game's own
+// texture is shown: reading them where they are first drawn stops the picture for a moment
+// whenever a town or a crowd comes into view.
+class CTHDReader
+{
+public:
+	// FALSE while the file of this texture is not there yet; asks for it the first time. An empty
+	// vDATA: it cannot be read.
+	BOOL Take( DWORD dwID, std::vector<BYTE>& vDATA)
+	{
+		std::lock_guard<std::mutex> vLOCK(m_vMUTEX);
+
+		std::map< DWORD, std::vector<BYTE> >::iterator itDONE = m_mapDONE.find(dwID);
+		if( itDONE != m_mapDONE.end() )
+		{
+			LONGLONG nNow = Now();
+			if( nNow < m_nNext )
+				return FALSE;
+
+			vDATA.swap((*itDONE).second);
+			m_nDone -= vDATA.size();
+			m_mapDONE.erase(itDONE);
+			m_vORDER.erase( std::find( m_vORDER.begin(), m_vORDER.end(), dwID));
+			return TRUE;
+		}
+
+		if( m_vWAIT.insert(dwID).second )
+		{
+			m_vQUEUE.push_back(dwID);
+			if(!m_bStarted)
+			{
+				m_bStarted = TRUE;
+				std::thread( &CTHDReader::Run, this).detach();
+			}
+			m_vWAKE.notify_one();
+		}
+
+		return FALSE;
+	}
+
+	static LONGLONG Now()
+	{
+		LARGE_INTEGER vNOW;
+		QueryPerformanceCounter(&vNOW);
+		return vNOW.QuadPart;
+	}
+
+	// Handing one to the device since nStart took its time. The next has to wait four times as
+	// long, so that many at once are spread over some frames.
+	void Pause( LONGLONG nStart)
+	{
+		LONGLONG nNow = Now();
+		m_nNext = nNow + (nNow - nStart) * 4;
+	}
+
+	// Never destroyed: the thread sleeps in it until the process ends.
+	static CTHDReader& Get()
+	{
+		static CTHDReader *pREADER = new CTHDReader();
+		return *pREADER;
+	}
+
+private:
+	CTHDReader() : m_nDone(0), m_nNext(0), m_bStarted(FALSE) {}
+
+	void Run()
+	{
+		SetThreadPriority( GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+
+		for(;;)
+		{
+			DWORD dwID;
+			{
+				std::unique_lock<std::mutex> vLOCK(m_vMUTEX);
+				while(m_vQUEUE.empty())
+					m_vWAKE.wait(vLOCK);
+				dwID = m_vQUEUE.front();
+				m_vQUEUE.pop_front();
+			}
+
+			std::vector<BYTE> vDATA;
+			ReadHD( dwID, vDATA);
+
+			std::lock_guard<std::mutex> vLOCK(m_vMUTEX);
+			m_vWAIT.erase(dwID);
+			m_nDone += vDATA.size();
+			m_mapDONE[dwID].swap(vDATA);
+			m_vORDER.push_back(dwID);
+
+			// What went out of sight meanwhile is not fetched. It is asked for again when needed.
+			while( m_nDone > (128 << 20) && m_vORDER.size() > 1 )
+			{
+				std::map< DWORD, std::vector<BYTE> >::iterator itOLD = m_mapDONE.find(m_vORDER.front());
+				m_nDone -= (*itOLD).second.size();
+				m_mapDONE.erase(itOLD);
+				m_vORDER.pop_front();
+			}
+		}
+	}
+
+	static void ReadHD( DWORD dwID, std::vector<BYTE>& vDATA)
+	{
+		char szFILE[64];
+		sprintf_s( szFILE, ".\\Data\\HD\\%08x.dds", (unsigned) dwID);
+
+		FILE *pFILE = fopen( szFILE, "rb");
+		if(!pFILE)
+			return;
+
+		fseek( pFILE, 0, SEEK_END);
+		long nSize = ftell(pFILE);
+		fseek( pFILE, 0, SEEK_SET);
+		if( nSize > 128 && nSize < (64 << 20) )
+		{
+			vDATA.resize(nSize);
+			if( fread( &vDATA[0], 1, nSize, pFILE) != size_t(nSize) )
+				vDATA.clear();
+		}
+		fclose(pFILE);
+	}
+
+	std::mutex m_vMUTEX;
+	std::condition_variable m_vWAKE;
+	std::deque<DWORD> m_vQUEUE;					// to be read
+	std::set<DWORD> m_vWAIT;					// the same and the one being read
+	std::map< DWORD, std::vector<BYTE> > m_mapDONE;
+	std::deque<DWORD> m_vORDER;					// of m_mapDONE, the oldest first
+	size_t m_nDone;								// bytes in m_mapDONE
+	LONGLONG m_nNext;
+	BOOL m_bStarted;
+};
+
+// Puts the finer version of the texture in its place once it is there. When it cannot be read the
+// game's own stays.
+void CT3DTexture::LoadHD()
+{
+	std::vector<BYTE> vDATA;
+	if(!CTHDReader::Get().Take( m_dwHD, vDATA))
+		return;
+
+	m_dwHD = 0;
+
+	LONGLONG nStart = CTHDReader::Now();
+	D3DXIMAGE_INFO vIMG;
+	LPTTEXTURE pTEX = NULL;
+	if( vDATA.empty() || FAILED(D3DXGetImageInfoFromFileInMemory( &vDATA[0], UINT(vDATA.size()), &vIMG)) )
+		return;
+
+	HRESULT hr = D3DXCreateTextureFromFileInMemoryEx(
+		CTachyonRes::m_pDEVICE->m_pDevice,
+		&vDATA[0],
+		UINT(vDATA.size()),
+		D3DX_DEFAULT,
+		D3DX_DEFAULT,
+		vIMG.MipLevels, 0,
+		vIMG.Format,
+		D3DPOOL_MANAGED,
+		D3DX_FILTER_NONE,
+		D3DX_DEFAULT, 0,
+		NULL,
+		NULL,
+		&pTEX);
+	CTHDReader::Get().Pause(nStart);
+
+	if( FAILED(hr) || !pTEX )
+		return;
+
+	D3DSURFACE_DESC vOWN;
+	D3DSURFACE_DESC vNEW;
+	if( m_bEnabled &&
+		SUCCEEDED(((LPTTEXTURE) m_pTDATA)->GetLevelDesc( 0, &vOWN)) &&
+		SUCCEEDED(pTEX->GetLevelDesc( 0, &vNEW)) && vOWN.Width && vNEW.Width > vOWN.Width )
+		pTEX->m_fFiner = logf( FLOAT(vNEW.Width) / FLOAT(vOWN.Width)) / logf(2.0f);
+
+	ReleaseDATA();
+	m_pTDATA = (LPBYTE) pTEX;
+	m_bEnabled = TRUE;
+}
+
 LPTTEXTURE CT3DTexture::GetTEX()
 {
+	if( m_dwHD && m_pTDATA )
+		LoadHD();
+
 	if( !m_pTDATA || m_bEnabled )
 		return (LPTTEXTURE) m_pTDATA;
 

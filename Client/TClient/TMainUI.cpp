@@ -2,6 +2,7 @@
 #include "TClientGame.h"
 #include "Resource.h"
 #include "TPetManageDlg.h"
+#include "TRegionMSG.h"
 
 LPTEXTURESET CTMainUI::m_pNOTIFYMAIL = NULL;
 
@@ -61,9 +62,12 @@ CTMainUI::CTMainUI( TComponent *pParent, FRAMEDESC_SHAREDPTR pDesc, TCMLParser *
 	m_pTQUESTMSG->m_bUseImageClrForText = TRUE;
 	m_pPOSITIONMSG->m_bUseImageClrForText = TRUE;
 
-	RemoveKid(m_pTCHAPTERMSG);
-	RemoveKid(m_pTREGIONMSG);
-	RemoveKid(m_pTQUESTMSG);
+	// Drawn with an ornament and a font of their own.
+	m_pTCHAPTERMSG = CTRegionMSG::Replace( this, m_pTCHAPTERMSG);
+	m_pTREGIONMSG = CTRegionMSG::Replace( this, m_pTREGIONMSG);
+	m_pTQUESTMSG = CTRegionMSG::Replace( this, m_pTQUESTMSG, TRUE);
+	static_cast<CTRegionMSG *>(m_pTQUESTMSG)->SetAbove( static_cast<CTRegionMSG *>(m_pTCHAPTERMSG));
+	static_cast<CTRegionMSG *>(m_pTREGIONMSG)->SetAbove( static_cast<CTRegionMSG *>(m_pTQUESTMSG));
 	RemoveKid(m_pPOSITIONMSG);
 
 	AddKid(m_pTCHAPTERMSG);
@@ -264,9 +268,12 @@ CTMainUI::CTMainUI( TComponent *pParent, FRAMEDESC_SHAREDPTR pDesc, TCMLParser *
 	//m_pTREGIONMSG->m_bUseImageClrForText = TRUE;
 	m_pTQUESTMSG->m_bUseImageClrForText = TRUE;
 
-	RemoveKid(m_pTCHAPTERMSG);
-	RemoveKid(m_pTREGIONMSG);
-	RemoveKid(m_pTQUESTMSG);
+	// Drawn with an ornament and a font of their own.
+	m_pTCHAPTERMSG = CTRegionMSG::Replace( this, m_pTCHAPTERMSG);
+	m_pTREGIONMSG = CTRegionMSG::Replace( this, m_pTREGIONMSG);
+	m_pTQUESTMSG = CTRegionMSG::Replace( this, m_pTQUESTMSG, TRUE);
+	static_cast<CTRegionMSG *>(m_pTQUESTMSG)->SetAbove( static_cast<CTRegionMSG *>(m_pTCHAPTERMSG));
+	static_cast<CTRegionMSG *>(m_pTREGIONMSG)->SetAbove( static_cast<CTRegionMSG *>(m_pTQUESTMSG));
 
 	AddKid(m_pTCHAPTERMSG);
 	AddKid(m_pTREGIONMSG);
@@ -429,6 +436,7 @@ void CTMainUI::ResetQuestMSG( CString& strTITLE,
 		m_pTQUESTMSG->ResetTotalTick( pImageset->m_dwTotalTick-pImageset->m_dwCurTick);
 
 	m_pTQUESTMSG->m_strText = CTChart::Format( TSTR_FMT_QUEST_STATUS, (LPCTSTR)strTITLE, (LPCTSTR)strRESULT);
+	static_cast<CTRegionMSG *>(m_pTQUESTMSG)->SetLines( strTITLE, strRESULT);
 	m_pTQUESTMSG->ShowComponent(TRUE);
 
 	pTGAUGE->AddKid(m_pTQUESTMSG);

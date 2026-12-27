@@ -181,6 +181,7 @@ set(TClient_SOURCES
     TMailSender.cpp
     TMaintainPannel.cpp
     TMainUI.cpp
+    TRegionMSG.cpp
     TMessengerBase.cpp
     TMessengerChat.cpp
     TMessengerCommander.cpp
@@ -289,6 +290,8 @@ target_include_directories(TClient PRIVATE
     "${TCLIENT_LIB_OWN}/GameConfig"
     "${TCLIENT_LIB_OWN}/TProtocol/Include"
     "${TCLIENT_ROOT}/Client/History Files"
+    # stb_truetype, for the picture of the region message.
+    "${TCLIENT_LIB_3RD}/bgfx.cmake/bgfx/3rdparty"
 )
 target_link_libraries(TClient PRIVATE
     tclient_options

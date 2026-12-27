@@ -1,13 +1,14 @@
 $input v_texcoord0
 
-// Darkens the world picture (multiplied over it) by the ambient occlusion and the shadow of
-// the sun. Runs after the solid world and before water and effects.
+// Lights the world picture (multiplied over it, above 1 too): ambient occlusion, the sun and
+// its shadow, light of the sky and the ground in the colors of the area. Runs after the solid world and before water and effects.
 
 #include "post_common.sh"
 
 SAMPLER2D(s_pDepth, 0);
 SAMPLER2D(s_pAO, 1);
 SAMPLER2DSHADOW(s_pShadow, 2);
+SAMPLER2D(s_pBounce, 3);
 
 #include "post_normal.sh"
 
@@ -21,8 +22,17 @@ uniform vec4 u_pApply[5];
 // 2 cascades side by side in the map: rows x, y, z of the light's view projection.
 uniform vec4 u_pLight[6];
 
-float aoBlur( vec2 vUV, float fZ)
+// [0] light of the sky, strength of it all
+// [1] light from the ground, -
+// [2] light of the sun, 0 indoors
+uniform vec4 u_pTone[3];
+
+// x: light left. vNormal is shorter where the surface is rough.
+float aoBlur( vec2 vUV, float fZ, out vec3 vNormal, out vec3 vBounce)
 {
+	vNormal = vec3( 0.0, 0.0, 0.0);
+	vBounce = vec3( 0.0, 0.0, 0.0);
+
 	// The 16 half size pixels around: one of each rotation.
 	vec2 vSize = floor( u_pCam[4].xy * 0.5);
 	vec2 vBase = floor( vUV * vSize - 0.5) - 1.0;
@@ -32,12 +42,23 @@ float aoBlur( vec2 vUV, float fZ)
 	for( int y=0; y<4; y++)
 		for( int x=0; x<4; x++)
 		{
-			vec2 vTap = texture2DLod( s_pAO, (vBase + vec2( float(x), float(y)) + 0.5) / vSize, 0.0).xy;
+			vec2 vAt = (vBase + vec2( float(x), float(y)) + 0.5) / vSize;
+			vec4 vTap = texture2DLod( s_pAO, vAt, 0.0);
 			float w = max( 0.0, 1.0 - abs(vTap.y - fZ) / (0.15 + fZ * 0.02));
 
 			fSum += vTap.x * w;
 			fWeight += w;
+
+			if( u_pTone[0].w > 0.0 )
+			{
+				vec4 vMore = texture2DLod( s_pBounce, vAt, 0.0);
+				vNormal += vec3( vTap.z, vMore.w, vTap.w) * w;
+				vBounce += vMore.xyz * w;
+			}
 		}
+
+	vNormal /= fWeight;
+	vBounce /= fWeight;
 
 	return fWeight < 0.01 ? 1.0 : fSum / fWeight;
 }
@@ -96,8 +117,12 @@ void main()
 		vec3 vPos = viewPos( v_texcoord0, fDepth);
 		float fFog = fogFactor(vPos);
 
-		if( u_pApply[0].x > 0.0 )
-			vResult *= mix( 1.0, aoBlur( v_texcoord0, vPos.z), clamp( u_pApply[0].x * fFog, 0.0, 1.0));
+		vec3 vSmooth;
+		vec3 vBounce;
+		float fOpen = aoBlur( v_texcoord0, vPos.z, vSmooth, vBounce);
+		float fSun = 1.0;
+
+		vResult *= mix( 1.0, fOpen, clamp( u_pApply[0].x * fFog, 0.0, 1.0));
 
 		if( u_pApply[0].y > 0.0 )
 		{
@@ -108,9 +133,18 @@ void main()
 			// Faces away from the sun are dark already: the engine lights them so.
 			float fFacing = smoothstep( 0.02, 0.3, dot( vNormal, u_pApply[1].xyz));
 			float fFade = 1.0 - smoothstep( u_pApply[0].z, u_pApply[0].w, length( vWorld.xz - u_pApply[3].xz));
-			float fShade = (1.0 - sunLight( vWorld, vNormal, fNoise)) * fFacing * fFade * fFog * u_pApply[0].y;
+			fSun = mix( 1.0, sunLight( vWorld, vNormal, fNoise), fFade);
+			float fShade = (1.0 - fSun) * fFacing * fFog * u_pApply[0].y;
 
 			vResult *= mix( vec3( 1.0, 1.0, 1.0), u_pApply[2].xyz, clamp( fShade, 0.0, 1.0));
+		}
+
+		if( u_pTone[0].w > 0.0 )
+		{
+			vec3 vLight = mix( u_pTone[1].xyz, u_pTone[0].xyz, vSmooth.y * 0.5 + 0.5);
+			vLight += u_pTone[2].xyz * fSun * smoothstep( -0.05, 0.85, dot( vSmooth, u_pApply[1].xyz));
+			vResult *= mix( vec3( 1.0, 1.0, 1.0), vLight, u_pTone[0].w * fFog);
+			vResult += vBounce * u_pTone[0].w * fFog;
 		}
 	}
 
