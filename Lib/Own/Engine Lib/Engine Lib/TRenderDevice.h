@@ -1,4 +1,5 @@
 #pragma once
+#include "SpellFX.h"
 
 // The render layer: every draw call, render state and resource of the engine
 // goes through these interfaces instead of the D3D9 ones. They keep the D3D9
@@ -77,6 +78,7 @@ typedef CTIndexBuffer *LPTINDEXBUFFER;
 // The frame of the world effects (TPostFX.h).
 struct TWORLDFX
 {
+	SpellFX::Frame spells;
 	D3DMATRIX m_vVIEW;
 	D3DMATRIX m_vPROJ;
 	D3DXVECTOR3 m_vFOCUS;		// the character: the shadow map is centered around it
@@ -255,7 +257,7 @@ public:
 	virtual DWORD GetMistArea( D3DXVECTOR3 *pCENTER) { return 0; }
 	virtual void SetMist( int nX, int nZ, const FLOAT *pDATA) {}
 	virtual void SetWorldSurface( BYTE bSURFACE) {}
-	virtual void SetTreeParts( const TTREEPART *parts, FLOAT distance, FLOAT scale) {}
+	virtual void SetTreeParts( const TTREEPART *parts, FLOAT distance, FLOAT scale, BYTE *detail) {}
 
 	// The grass of the world effects. GetGrassArea is FALSE when none is wanted, else where
 	// it grows and how many tufts a square unit holds. AddGrass takes a round patch sorted by

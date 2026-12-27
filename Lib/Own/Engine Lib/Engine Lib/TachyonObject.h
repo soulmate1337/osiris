@@ -251,6 +251,7 @@ public:
 	BYTE m_bSelAlpha;
 	BYTE m_bSFX;
 	BYTE m_bLOD;
+	BYTE m_bTreeDetail;		// SetTreeParts: 0 the original tree, 1 the far model, 2 the near one
 	int m_nKeyBase;
 	class CTCloak *m_pCLOAK;	// made when a cloak is drawn first
 	DWORD m_dwCloakTick;		// ms since the cloak moved

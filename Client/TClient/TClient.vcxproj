@@ -753,6 +753,7 @@
     <ClCompile Include="TClientFake.cpp" />
     <ClCompile Include="TClientFlag.cpp" />
     <ClCompile Include="TClientGame.cpp" />
+    <ClCompile Include="TClientSpellFX.cpp" />
     <ClCompile Include="TClientGate.cpp" />
     <ClCompile Include="TClientGM.cpp" />
     <ClCompile Include="TClientGuildMark.cpp" />

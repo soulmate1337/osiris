@@ -15,8 +15,10 @@
 
 #define NOMINMAX
 #include <windows.h>
+#include <mmsystem.h>
 #include "TD3D9.h"
 #include <TRenderDevice.h>
+#include "SpellAtlas.h"
 #include "TThread.h"
 #include "TPerfLap.h"
 #include "TString.h"
@@ -36,6 +38,7 @@
 #endif
 #include <bimg/decode.h>
 #include <bx/allocator.h>
+#include <bx/os.h>
 #include <bx/timer.h>
 
 #include <algorithm>
@@ -2160,6 +2163,7 @@ namespace
 			bgfx::frame();
 			m_vGL.Release();
 			UpdatePerf(nSubmit);
+			LimitFrames();
 
 			// The next frame's laps start here: bgfx::frame is shown on its own.
 			TPerfLap(-1);
@@ -2535,13 +2539,18 @@ namespace
 		Tree *m_tree = nullptr;
 		LPTTEXTURE m_treeLeaves = nullptr, m_extraBark = nullptr;
 
-		void SetTreeParts(const TTREEPART *parts, FLOAT distance, FLOAT scale) override
+		// detail belongs to the one tree: what it was drawn with last. A tree on the border of two
+		// models stays with the one it has, and keeps it until the other one is on the GPU.
+		void SetTreeParts(const TTREEPART *parts, FLOAT distance, FLOAT scale, BYTE *detail) override
 		{
 			m_tree = nullptr;
 			const auto& opt = m_vPOSTFX.m_vOPT;
 			if( !parts || !m_bWorldFX || m_bWorldShaded || !opt.m_nLeaves || !opt.m_nTreeModels ||
-				m_bSurface != TWORLDSURFACE_OBJECT || distance > opt.m_fLeafDistance || scale <= 0 )
+				m_bSurface != TWORLDSURFACE_OBJECT || distance > opt.m_fLeafDistance + (*detail ? 8.0f : 0.0f) || scale <= 0 )
+			{
+				if( parts && distance > opt.m_fLeafDistance + 8.0f ) *detail = 0;
 				return;
+			}
 
 			for( int i=0; i<2; ++i )
 			{
@@ -2557,8 +2566,8 @@ namespace
 			if( parts[2].texture && a != 2 ) return;
 			const auto& bark = parts[a == 1 ? 0 : 1];
 			const auto& leaf = parts[a == 1 ? 1 : 0];
-			bool close = distance < 42;
-			UINT64 key = close ? 17 : 31;
+			bool close = distance < (*detail == 2 ? 46.0f : 42.0f);
+			UINT64 key = 17;
 			auto mix = [&](UINT64 n) { key = (key ^ n)*1099511628211ULL; };
 			for( auto p : { &bark, &leaf } )
 			{
@@ -2568,13 +2577,38 @@ namespace
 				mix(p->indexCount);
 			}
 			mix(UINT_PTR(parts[2].indices));
-			mix(UINT(scale*16));
-			if( m_trees.size() >= 256 && !m_trees.count(key) )
+			mix(UINT(scale*16 + 0.5f));
+			auto level = [&](bool fine) { return fine ? key ^ 1 : key; };
+
+			auto Use = [&](bool fine) -> bool
+			{
+				auto it = m_trees.find(level(fine));
+				if( it == m_trees.end() || !it->second.valid ) return false;
+				auto& layout = GetLayout(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX2, sizeof(TGEOVERTEX));
+				bool wood = UploadGeo(it->second.wood, layout.m_vLayout);
+				if( !UploadGeo(it->second.crown, layout.m_vLayout) || !wood ) return false;
+				it->second.frame = g_dwFrame;
+				m_tree = &it->second;
+				m_treeLeaves = leaf.texture;
+				m_extraBark = parts[2].texture;
+				*detail = fine ? 2 : 1;
+				return true;
+			};
+
+			if( Use(close) ) return;
+			MakeTree(level(close), parts, bark, leaf, scale, close, a == 3 || b == 3);
+			Use(!close);
+		}
+
+		// Has the worker build one detail level of a tree, a few in one frame.
+		void MakeTree(UINT64 key, const TTREEPART *parts, const TTREEPART& bark, const TTREEPART& leaf, FLOAT scale, bool close, bool opaque)
+		{
+			const auto& opt = m_vPOSTFX.m_vOPT;
+			if( m_trees.size() >= 512 && !m_trees.count(key) )
 				return;
 			Tree& tree = m_trees[key];
 			tree.frame = g_dwFrame;
-			if( tree.rejected ) return;
-			if( !tree.valid )
+			if( !tree.valid && !tree.rejected )
 			{
 				if( m_nGeoJobs >= 3 || m_vWORKER.GetCount() > 64 )
 					return;
@@ -2594,11 +2628,18 @@ namespace
 				};
 				Bounds w, l;
 				if( !bounds(bark,w) || !bounds(leaf,l) )
+				{
+					tree.rejected = true;
 					return;
+				}
 				if( parts[2].texture )
 				{
 					Bounds extra;
-					if( !bounds(parts[2], extra) ) return;
+					if( !bounds(parts[2], extra) )
+					{
+						tree.rejected = true;
+						return;
+					}
 					VecMinimize(&w.lo, &w.lo, &extra.lo);
 					VecMaximize(&w.hi, &w.hi, &extra.hi);
 				}
@@ -2626,16 +2667,8 @@ namespace
 				UINT seed = leaf.indexCount*7919u + bark.indexCount;
 				float full = opt.m_fLeafFull;
 				m_vWORKER.Push([=]() {
-					CTTreeModel::Build(foot, centre, extent, seed, full, close, *wood, *leaves, a == 3 || b == 3 ? scale : 0);
+					CTTreeModel::Build(foot, centre, extent, seed, full, close, *wood, *leaves, opaque ? scale : 0);
 				});
-			}
-			if( !tree.valid ) return;
-			auto& layout = GetLayout(D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX2, sizeof(TGEOVERTEX));
-			if( UploadGeo(tree.wood, layout.m_vLayout) && UploadGeo(tree.crown, layout.m_vLayout) )
-			{
-				m_tree = &tree;
-				m_treeLeaves = leaf.texture;
-				m_extraBark = parts[2].texture;
 			}
 		}
 
@@ -2671,7 +2704,7 @@ namespace
 			if( g_dwFrame % 256 )
 				return;
 			for( auto it=m_trees.begin(); it!=m_trees.end(); )
-				if( g_dwFrame - it->second.frame > 600 )
+				if( g_dwFrame - it->second.frame > (m_trees.size() > 400 ? 300U : 12000U) )
 				{
 					FreeGeo(it->second.wood);
 					FreeGeo(it->second.crown);
@@ -5522,6 +5555,35 @@ namespace
 		// are written to %TEMP%\tclient-bgfx-dump.txt (states, textures, screen rectangle).
 		// Frame timings for the overlay. A frame is the time between two Presents; bgfx is
 		// the time spent in bgfx::frame (submitting to the driver), the game is the rest.
+		// MaxFPS: without a limit the GPU draws as many pictures as it can, at full power.
+		void LimitFrames()
+		{
+			m_vPOSTFX.IsWanted();		// reads the settings file, also outside of the world
+			int nMax = m_vPOSTFX.m_vOPT.m_nMaxFPS;
+			int64_t nFreq = bx::getHPFrequency();
+			int64_t nNow = bx::getHPCounter();
+
+			if( nMax <= 0 )
+			{
+				m_nNextFrame = 0;
+				return;
+			}
+
+#ifdef _WIN32
+			// Sleeps of one millisecond instead of up to 16.
+			static const MMRESULT s_nPeriod = timeBeginPeriod(1);
+			(void) s_nPeriod;
+#endif
+			int64_t nStep = nFreq / (std::max)( nMax, 20);
+			// After a slow frame the next one starts at once, but nothing is made up for.
+			m_nNextFrame = m_nNextFrame + nStep < nNow ? nNow : (std::min)( m_nNextFrame + nStep, nNow + nStep);
+			while( (nNow = bx::getHPCounter()) < m_nNextFrame )
+				if( (m_nNextFrame - nNow) * 1000 > nFreq * 2 )
+					bx::sleep(1);
+				else
+					bx::yield();
+		}
+
 		void UpdatePerf( int64_t nSubmit)
 		{
 			TPERFSHOW& v = m_vPERFSHOW;
@@ -5620,6 +5682,24 @@ namespace
 			for( int j=0; j<vLAPS.m_nCounts; j++)
 				nLength += sprintf_s( v.m_vLINE[4] + nLength, sizeof(v.m_vLINE[4]) - nLength, " | %s %.0f", vLAPS.m_vCOUNTNAME[j], double(vLAPS.m_vCOUNT[j]) / fCount);
 			memset( vLAPS.m_vCOUNT, 0, sizeof(vLAPS.m_vCOUNT));
+
+			// PerfLog: the same lines every five seconds in a file.
+			if( m_vPOSTFX.m_vOPT.m_nPerfLog && GetTickCount() - m_dwPerfLog >= 5000 )
+			{
+				char vPATH[MAX_PATH];
+				char vFILE[MAX_PATH];
+				GetTempPathA( MAX_PATH, vPATH);
+				sprintf_s( vFILE, "%stclient-perf.log", vPATH);
+				if( FILE *pLOG = TFileOpen( vFILE, m_dwPerfLog ? "a" : "w") )
+				{
+					fprintf( pLOG, "%ux%u draws %u shadow %u refined %u bodies %u rock %u trees %u waiting %u\n", m_vPRESENT.BackBufferWidth, m_vPRESENT.BackBufferHeight,
+						m_nDraws, m_nShadowDraws, m_nRefined, m_nBodies, m_nRockDraws, UINT(m_trees.size()), UINT(m_vWORKER.GetCount()));
+					for( int i=0; i<5; i++)
+						fprintf( pLOG, "  %s\n", v.m_vLINE[i]);
+					fclose(pLOG);
+				}
+				m_dwPerfLog = GetTickCount() | 1;
+			}
 
 			memset( v.m_vVIEWGPU, 0, sizeof(v.m_vVIEWGPU));
 			memset( v.m_vVIEWDRAW, 0, sizeof(v.m_vVIEWDRAW));
@@ -5920,6 +6000,8 @@ namespace
 		BOOL m_bHighlight;
 		int m_nHighlight;
 		int m_nPerfTest = 0;
+		DWORD m_dwPerfLog = 0;
+		int64_t m_nNextFrame = 0;
 		UINT m_nDraws;
 		UINT m_nFastDraws;
 		UINT m_nSkipped;

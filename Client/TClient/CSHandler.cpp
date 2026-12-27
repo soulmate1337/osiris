@@ -2118,6 +2118,7 @@ if (dwActID == -1 ||
 			}
 		}
 
+		AddSpellPulse(pOBJ, pTSKILL, SpellFX::Phase::Charge);
 		pOBJ->PlayTActionSFX(
 			&pOBJ->m_vTACTIONSFX,
 			pTSKILL->m_dwSFX[TSKILLSFX_SPELL]);
@@ -2187,6 +2188,7 @@ if (dwActID == -1 ||
 
 						if(pTSKILL)
 						{
+							AddSpellPulse(pOBJ, pTSKILL, SpellFX::Phase::Charge);
 							pOBJ->PlayTActionSFX(
 								&pOBJ->m_vTACTIONSFX,
 								pTSKILL->m_dwSFX[TSKILLSFX_SPELL]);
@@ -3239,6 +3241,7 @@ int CTClientGame::OnCS_DEFEND_ACK( CTachyonSession *pSession, CPacket *pPacket)
 		// NPRAGE		strDEBUG.Format("(Info) OnCS_DEFEND_ACK SkillID : %d, Skill Name : %s, AtkID : %d AtkNAME : %s, DefendName : %s, DefendID: %d", pTSKILL->m_wSkillID, pTSKILL->m_strNAME, pTATTACK->m_dwID, pTATTACK->GetName(), pTDEFEND->GetName(), pTDEFEND->m_dwID);
 	//			DebugMSG(strDEBUG, FALSE, TRUE, "SkillDebug.txt");
 
+				AddSpellPulse(pTATTACK, pTSKILL, SpellFX::Phase::Impact, pTDEFEND);
 				pTDEFEND->PlayTActionSFX(
 					&pTDEFEND->m_vTGARBAGESFX,
 					pTSKILL->m_dwSFX[TSKILLSFX_DEFEND]);

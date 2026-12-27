@@ -77,6 +77,7 @@ set(TClient_SOURCES
     TClientFake.cpp
     TClientFlag.cpp
     TClientGame.cpp
+    TClientSpellFX.cpp
     TClientGate.cpp
     TClientGM.cpp
     TClientGuildMark.cpp

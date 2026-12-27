@@ -17,6 +17,10 @@
 struct TPOSTFXOPTION
 {
 	int m_nEnabled = 0;
+	int m_nMaxFPS = 0;					// 0: no limit
+	int m_nPerfLog = 0;
+	FLOAT m_fSpellEffects = 1.f;
+	FLOAT m_fSpellRefraction = 1.f;
 	int m_nShadows = 1;
 	int m_nSmoothEdges = 2;				// 0 off, 1 on the finished picture (FXAA), 2 over time (TAA)
 	FLOAT m_fScale = 100.0f;				// size of the world picture in percent of the screen
@@ -109,6 +113,10 @@ struct TPOSTFXOPTION
 
 		const struct { const char *m_pName; FLOAT *m_pFloat; int *m_pInt; } vKEY[] = {
 			{ "Enabled", NULL, &m_nEnabled },
+			{ "MaxFPS", NULL, &m_nMaxFPS },
+			{ "PerfLog", NULL, &m_nPerfLog },
+			{ "SpellEffects", &m_fSpellEffects, NULL },
+			{ "SpellRefraction", &m_fSpellRefraction, NULL },
 			{ "Shadows", NULL, &m_nShadows },
 			{ "SmoothEdges", NULL, &m_nSmoothEdges },
 			{ "RenderScale", &m_fScale, NULL },
@@ -202,6 +210,8 @@ struct TPOSTFXOPTION
 		fclose(pFILE);
 
 		m_fScale = Limit( m_fScale, 50.0f, 200.0f);
+		m_fSpellEffects = Limit( m_fSpellEffects, 0.f, 1.5f);
+		m_fSpellRefraction = Limit( m_fSpellRefraction, 0.f, 1.f);
 		m_fAORadius = Limit( m_fAORadius, 0.05f, 10.0f);
 		m_fShadowDistance = Limit( m_fShadowDistance, 30.0f, 400.0f);
 		m_fRockHeight = Limit( m_fRockHeight, 0.1f, 3.0f);
@@ -964,6 +974,7 @@ public:
 	// Brings the finished world picture and its depth to the back buffer.
 	void End( const NEXTVIEW& vNEXT)
 	{
+		DrawSpells(vNEXT);
 		bgfx::FrameBufferHandle hScreen = BGFX_INVALID_HANDLE;
 		bgfx::TextureHandle hPicture = m_hColor;
 
@@ -1036,6 +1047,10 @@ public:
 			bgfx::destroy(m_vUNIFORM[i]);
 		m_vUNIFORM.clear();
 
+		if(bgfx::isValid(m_hSpellVB)) bgfx::destroy(m_hSpellVB);
+		if(bgfx::isValid(m_hSpellAtlas)) bgfx::destroy(m_hSpellAtlas);
+		m_hSpellVB = BGFX_INVALID_HANDLE;
+		m_hSpellAtlas = BGFX_INVALID_HANDLE;
 		if(bgfx::isValid(m_hTriangle))
 			bgfx::destroy(m_hTriangle);
 		if(bgfx::isValid(m_hTuftVB))
@@ -1076,6 +1091,74 @@ public:
 	BOOL HasShadow() { return m_bShadow; }
 
 private:
+	// One instanced draw before TAA and bloom. No scene copy or draw on idle frames.
+	void DrawSpells(const NEXTVIEW& next)
+	{
+		const auto& frame = m_vWORLD.spells;
+		if (!frame.count || m_vOPT.m_fSpellEffects <= 0.f || m_vOPT.m_nDebug ||
+			!bgfx::isValid(m_hSpellAtlas) || !bgfx::isValid(m_hSpellVB)) return;
+
+		// Indexed by SpellFX::School. Leave headroom for the original SFX and bloom.
+		static constexpr float tint[][3] = {
+			{0,0,0}, {1.95f,.38f,.055f}, {.21f,.91f,1.65f}, {.47f,.36f,1.75f},
+			{1.46f,1.04f,.36f}, {.76f,.16f,1.39f}, {1.56f,.12f,.29f},
+			{.08f,1.18f,1.45f}, {1.03f,.32f,1.64f}, {.15f,1.39f,.68f}, {1.29f,.65f,.2f} };
+		struct Instance { float pos[4], color[4], params[4]; };
+		constexpr unsigned maxSparks = 18;
+		Instance batch[SpellFX::capacity * (maxSparks + 2)];
+		unsigned count = 0;
+		const unsigned quality = TMin(frame.quality, 2u);
+		const float bend = quality ? m_vOPT.m_fSpellRefraction : 0.f;
+		unsigned lights = 2 + quality * 2;
+		unsigned cores = 4 + quality * 4;
+		for (unsigned i = 0; i < frame.count && cores; ++i)
+		{
+			const auto& e = frame.events[i];
+			const D3DXVECTOR3 pos(e.x, e.y, e.z);
+			if (!InView(pos, e.radius * 2.4f)) continue;
+			const auto& rgb = tint[unsigned(e.element)];
+			const auto delta = pos - GetCamera();
+			const float dist = D3DXVec3LengthSq(&delta);
+			const int sparks = dist > 28.f*28.f ? 3 : int(4 + 7 * quality);
+			const int first = lights && dist < 32.f*32.f ? -2 : -1;
+			if (first == -2) --lights;
+			--cores;
+			for (int layer = first; layer < sparks; ++layer)
+			{
+				auto& item = batch[count++];
+				Set(item.pos, e.x, e.y, e.z, e.radius);
+				Set(item.color, rgb[0], rgb[1], rgb[2], e.strength * m_vOPT.m_fSpellEffects);
+				Set(item.params, float(e.phase), e.progress, float(e.element), float(layer) + fmodf(e.seed,251.f)/252.f);
+			}
+		}
+		if (!count) return;
+		count = bgfx::getAvailInstanceDataBuffer(count, sizeof(Instance));
+		if (!count) return;
+
+		bgfx::InstanceDataBuffer instances;
+		bgfx::allocInstanceDataBuffer(&instances, count, sizeof(Instance));
+		memcpy(instances.data, batch, count * sizeof(Instance));
+		const auto view = next(m_hColorFB, 0, 0, m_nWidth, m_nHeight);
+		bgfx::setViewTransform(view, &m_vWORLD.m_vVIEW, &m_vWORLD.m_vPROJ);
+		if (bend > 0.f)
+		{
+			bgfx::TextureRegion dest, src;
+			dest.init(m_hCopy);
+			src.init(m_hColor);
+			bgfx::blit(view, dest, src);
+		}
+		const float params[] = {frame.aimX, frame.aimY, m_fTime, bend};
+		bgfx::setUniform(m_hSpell, params);
+		bgfx::setUniform(m_hCAM, m_vCAM, 6);
+		bgfx::setTexture(0, m_hSDEPTH, m_hDepth, POINT_CLAMP);
+		bgfx::setTexture(1, m_hSCOLOR, bend > 0.f ? m_hCopy : m_hSpellAtlas, LINEAR_CLAMP);
+		bgfx::setTexture(2, m_hSSpell, m_hSpellAtlas, LINEAR_CLAMP);
+		bgfx::setVertexBuffer(0, m_hSpellVB);
+		bgfx::setInstanceDataBuffer(&instances);
+		bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+		bgfx::submit(view, m_hSpellProgram);
+	}
+
 	static constexpr uint32_t LINEAR_CLAMP = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_MIP_POINT;
 	static constexpr uint32_t POINT_CLAMP = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
 
@@ -1799,6 +1882,15 @@ private:
 		MakeRock();
 		MakeCover();
 		MakeSand();
+		static const float quad[] = {
+			-1,-1,0, 1,-1,0, 1,1,0, -1,-1,0, 1,1,0, -1,1,0 };
+		m_hSpellVB = bgfx::createVertexBuffer(bgfx::makeRef(quad, sizeof(quad)), vLAYOUT);
+		const auto* pixels = bgfx::alloc(SpellFX::atlasSize * SpellFX::atlasSize);
+		SpellFX::makeAtlas(pixels->data);
+		m_hSpellAtlas = bgfx::createTexture2D(SpellFX::atlasSize, SpellFX::atlasSize, false, 1,
+			bgfx::TextureFormat::R8, 0, pixels);
+		m_hSpell = Uniform("u_spell", 1);
+		m_hSSpell = Uniform("s_spellAtlas", 1, bgfx::UniformType::Sampler);
 		MakeGround();
 
 		m_hCOVER = Uniform( "u_cCover", 4);
@@ -1857,6 +1949,7 @@ private:
 		m_hMISTPROGRAM = Program( "post_vs", "post_mist_fs");
 		m_hMISTUPPROGRAM = Program( "post_vs", "post_mistup_fs");
 		m_hSANDPROGRAM = Program( "post_sand_vs", "post_sand_fs");
+		m_hSpellProgram = Program("post_spell_vs", "post_spell_fs");
 		m_hFALLPROGRAM = Program( "post_fall_vs", "post_fall_fs");
 		m_hGRASSPROGRAM = Program( "post_grass_vs", "post_grass_fs");
 		m_vSHADOWPROGRAM[0] = Program( "post_shadow_vs_00", "post_shadow_fs");
@@ -2033,6 +2126,10 @@ private:
 	bgfx::IndexBufferHandle m_hSandIB = BGFX_INVALID_HANDLE;
 	bgfx::UniformHandle m_hSAND;
 	bgfx::ProgramHandle m_hSANDPROGRAM;
+	bgfx::ProgramHandle m_hSpellProgram;
+	bgfx::VertexBufferHandle m_hSpellVB = BGFX_INVALID_HANDLE;
+	bgfx::TextureHandle m_hSpellAtlas = BGFX_INVALID_HANDLE;
+	bgfx::UniformHandle m_hSpell, m_hSSpell;
 	BOOL m_bMistMap = FALSE;
 	bgfx::TextureHandle m_hMistMap = BGFX_INVALID_HANDLE;
 	bgfx::TextureHandle m_hMistTex;

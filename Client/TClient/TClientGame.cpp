@@ -2832,6 +2832,7 @@ void CTClientGame::BeginWorldFX()
 	if(!CheckGHOSTScene())
 	{
 		TWORLDFX vWORLD;
+		CollectSpellFX(vWORLD.spells);
 		FLOAT fMax = -1.0f;
 
 		vWORLD.m_vVIEW = m_pCamera->m_matView;
@@ -10895,6 +10896,7 @@ int CTClientGame::OnSessionMsg( CTachyonSession *pSession, CPacket *pPacket)
 
 void CTClientGame::ReleaseForTELEPORT()
 {
+	m_spellPulses.clear();
 	ReleaseActionCamera();
 	((CTClientObjBase *) m_pMainChar)->CalcTick( m_pDevice->m_pDevice, 0);
 	m_pCtrlHost = m_pMainChar;
@@ -10968,6 +10970,7 @@ void CTClientGame::ReleaseForTELEPORT()
 
 void CTClientGame::ReleaseGame()
 {
+	m_spellPulses.clear();
 	ReleaseActionCamera();
 	MAPTSWITCH::iterator itTSWITCH;
 	MAPMONSTER::iterator itMON;
@@ -14580,6 +14583,12 @@ void CTClientGame::ShotSkill( LPTSKILL pTSKILL, CTClientObjBase * pTOBJ, LPTSKIL
 {
 	try
 	{
+	AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Release);
+	if (pTSKILL->m_bRangeType == TSKILLRANGE_CIRCLE || pTSKILL->m_bRangeType == TSKILLRANGE_POINT)
+		AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Ground, nullptr, &pSKILLDATA->m_vTGROUND);
+	else if (pTSKILL->m_bRangeType == TSKILLRANGE_MCIRCLE)
+		AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Ground);
+
 	if( pTSKILL->m_bRangeType == TSKILLRANGE_CIRCLE )
 	{
 		if(pTSKILL->m_dwSFX[TSKILLSFX_DEFEND])
@@ -15179,6 +15188,7 @@ void CTClientGame::ShotArrow( CTClientObjBase *pTOBJ, LPTSKILLDATA pSKILLDATA, L
 				return;
 			}
 
+			AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Release);
 			for( int i=0; i<INT(pTOBJ->m_vTSKILLTARGET.size()); i++)
 			{
 				CTClientObjBase *pTARGET = FindOBJ(

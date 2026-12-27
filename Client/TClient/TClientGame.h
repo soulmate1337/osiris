@@ -44,6 +44,18 @@ private:
 	CPoint CrosshairPosition() const;
 	void ConfirmCameraGround();
 
+	struct SpellPulse
+	{
+		SpellFX::Event event;
+		DWORD start, duration, casterID;
+		BYTE casterType, action;
+		bool local;
+	};
+	std::vector<SpellPulse> m_spellPulses;
+	void AddSpellPulse(CTClientObjBase* caster, LPTSKILL skill, SpellFX::Phase phase,
+		CTClientObjBase* target = nullptr, const D3DXVECTOR3* ground = nullptr);
+	void CollectSpellFX(SpellFX::Frame& frame);
+
 public:
 	static BOOL g_TestEnableFOG;
 

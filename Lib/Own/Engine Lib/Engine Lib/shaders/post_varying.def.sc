@@ -17,3 +17,4 @@ vec4 a_indices   : BLENDINDICES;
 vec2 a_texcoord0 : TEXCOORD0;
 vec4 i_data0     : TEXCOORD31;
 vec4 i_data1     : TEXCOORD30;
+vec4 i_data2     : TEXCOORD29;

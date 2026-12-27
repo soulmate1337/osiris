@@ -137,6 +137,7 @@ CTachyonObject::CTachyonObject()
 	m_bZWrite(TRUE),
 	m_bSFX(TRUE),
 	m_bLOD(TRUE),
+	m_bTreeDetail(0),
 	m_bAlpha(0xFF),
 	m_bSelAlpha(0xFF),
 	m_fActTime(0.0f),
@@ -1921,7 +1922,7 @@ void CTachyonObject::Render(CD3DDevice *pDevice, CD3DCamera *pCamera, BYTE bNoBl
 		if( !parts[0].texture || !parts[1].texture || parts[0].texture == parts[1].texture )
 			return false;
 		D3DXVECTOR3 axis(m_vPosition._11, m_vPosition._12, m_vPosition._13);
-		pDevice->m_pDevice->SetTreeParts(parts, fDIST, D3DXVec3Length(&axis));
+		pDevice->m_pDevice->SetTreeParts(parts, fDIST, D3DXVec3Length(&axis), &m_bTreeDetail);
 		return true;
 	};
 	bool treePair = TryTree();
@@ -2136,7 +2137,7 @@ void CTachyonObject::Render(CD3DDevice *pDevice, CD3DCamera *pCamera, BYTE bNoBl
 	}
 
 	if(treePair)
-		pDevice->m_pDevice->SetTreeParts(NULL, 0, 0);
+		pDevice->m_pDevice->SetTreeParts(NULL, 0, 0, NULL);
 
 	MAPOBJECT::iterator itOBJ;
 	for( itOBJ = m_mapEQUIP.begin(); itOBJ != m_mapEQUIP.end(); itOBJ++)
