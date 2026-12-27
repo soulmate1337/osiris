@@ -6648,7 +6648,8 @@ void CTClientObjBase::ClearTActionSFX(LPVECTOROBJSFX pTACTIONSFX)
 void CTClientObjBase::PlayTActionSFX(LPVECTOROBJSFX pTACTIONSFX,
 	DWORD dwFuncID,
 	BOOL bShow,
-	DWORD dwCustomColor)
+	DWORD dwCustomColor,
+	BOOL bSoundOnly)
 {
 	/*CTClientGame* pGame = CTClientGame::GetInstance();
 
@@ -6738,6 +6739,7 @@ void CTClientObjBase::PlayTActionSFX(LPVECTOROBJSFX pTACTIONSFX,
 					pTSFX->m_pHost = m_pHost;
 					pTSFX->m_dwInitTick = 0;
 					pTSFX->m_bShow = bShow;
+					pTSFX->m_bSoundOnly = BYTE(bSoundOnly);
 					pTSFX->m_dwCustomColor = dwCustomColor;
 
 					pItem->m_dwID = CTachyonSFX::RegSFX(
@@ -6765,6 +6767,7 @@ void CTClientObjBase::PlayTActionSFX(LPVECTOROBJSFX pTACTIONSFX,
 					pTSFX->m_pHost = m_pHost;
 					pTSFX->m_dwInitTick = 0;
 					pTSFX->m_bShow = bShow;
+					pTSFX->m_bSoundOnly = BYTE(bSoundOnly);
 					pTSFX->m_dwCustomColor = dwCustomColor;
 
 					pItem->m_dwID = CTachyonSFX::RegSFX(
@@ -6801,6 +6804,7 @@ void CTClientObjBase::PlayTActionSFX(LPVECTOROBJSFX pTACTIONSFX,
 		pTSFX->m_pHost = m_pHost;
 		pTSFX->m_dwInitTick = 0;
 		pTSFX->m_bShow = bShow;
+		pTSFX->m_bSoundOnly = BYTE(bSoundOnly);
 		pTSFX->m_dwCustomColor = dwCustomColor;
 
 		pItem->m_dwID = CTachyonSFX::RegSFX(

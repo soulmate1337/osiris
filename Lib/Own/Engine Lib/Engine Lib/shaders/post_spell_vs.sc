@@ -5,8 +5,8 @@ $output v_texcoord0, v_color0, v_world, v_now, v_old
 
 // i_data0: anchor, radius. i_data1: HDR tint, intensity.
 // i_data2: phase (charge/release/flight/impact/ground), progress, school, layer.
-// Layer -2 projects light and frost, -1 is the core and air, >=0 seeds a spark.
-uniform vec4 u_spell; // aim UV, time, refraction strength
+// Layer -6 projects the casting seal, -2 lights and ground marks, -1 air, >=0 a spark.
+uniform vec4 u_spell[2]; // aim UV, time, refraction strength
 
 // Curl of a sum of travelling sine potentials in the local horizontal plane.
 vec2 curlNoise(vec2 p, float t)
@@ -27,7 +27,7 @@ void main()
 	float layer = i_data2.w;
 	float r = i_data0.w;
 	float seed = fract(layer) * 6.283185;
-	float time = u_spell.z;
+	float time = u_spell[0].z;
 	bool charging = phase == 0.0;
 	bool flying = phase == 2.0;
 	bool impact = phase >= 3.0;
@@ -39,7 +39,8 @@ void main()
 	float power = i_data1.w;
 	if (impact) center.y += phase == 3.0 ? .55*r : .16;
 	if (charging) power *= .32 + .68*t;
-	else if (!flying) power *= 1.0 - smoothstep(.08,1.0,t);
+	else if (phase == 6.0) power *= 1.0 - smoothstep(.72,1.0,t);
+	else if (!flying) power *= 1.0 - smoothstep(.3,1.0,t);
 
 	vec2 corner = a_position.xy;
 	vec2 offset = corner * r;
@@ -67,7 +68,7 @@ void main()
 		else if (school == 2.0) height += life*(.75-life);
 		else if (school == 8.0) height = .28*sin(angle*2.0 + index) * spread;
 		center += vec3(p.x,height,p.y) * min(r,2.4);
-		float size = (.013+.016*rand)*min(r,1.4);
+		float size = (.012+.02*rand)*min(r,1.6);
 		float pixel = max(.0,dot(center-cam,look)) * u_pCam[4].w / u_pCam[0].y;
 		offset = corner * max(size,pixel);
 		offset.y *= school == 2.0 ? 3.6 : 1.9;

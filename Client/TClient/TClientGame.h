@@ -52,7 +52,8 @@ private:
 		bool local;
 	};
 	std::vector<SpellPulse> m_spellPulses;
-	void AddSpellPulse(CTClientObjBase* caster, LPTSKILL skill, SpellFX::Phase phase,
+	// Whether it is shown. The old effect can be left out then (SpellFX::replaced).
+	bool AddSpellPulse(CTClientObjBase* caster, LPTSKILL skill, SpellFX::Phase phase,
 		CTClientObjBase* target = nullptr, const D3DXVECTOR3* ground = nullptr);
 	void CollectSpellFX(SpellFX::Frame& frame);
 

@@ -36,6 +36,7 @@ public sealed class ClientSession
     public byte Channel { get; set; }
     public uint UserId { get; set; }
     public uint CharId { get; set; }
+    internal WhirlwindCast? Whirlwind { get; set; }
     public uint Key { get; set; }
     public uint ClientIp { get; set; }
     public ushort ClientPort { get; set; }

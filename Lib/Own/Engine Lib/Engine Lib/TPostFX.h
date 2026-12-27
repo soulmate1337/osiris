@@ -974,6 +974,7 @@ public:
 	// Brings the finished world picture and its depth to the back buffer.
 	void End( const NEXTVIEW& vNEXT)
 	{
+		SpellFX::shown() = m_bSpellBook && m_vOPT.m_fSpellEffects > 0.f && !m_vOPT.m_nDebug;
 		DrawSpells(vNEXT);
 		bgfx::FrameBufferHandle hScreen = BGFX_INVALID_HANDLE;
 		bgfx::TextureHandle hPicture = m_hColor;
@@ -1049,6 +1050,10 @@ public:
 
 		if(bgfx::isValid(m_hSpellVB)) bgfx::destroy(m_hSpellVB);
 		if(bgfx::isValid(m_hSpellAtlas)) bgfx::destroy(m_hSpellAtlas);
+		if(bgfx::isValid(m_hCrystalVB)) bgfx::destroy(m_hCrystalVB);
+		if(bgfx::isValid(m_hSpellBook)) bgfx::destroy(m_hSpellBook);
+		m_hCrystalVB = BGFX_INVALID_HANDLE;
+		m_hSpellBook = BGFX_INVALID_HANDLE;
 		m_hSpellVB = BGFX_INVALID_HANDLE;
 		m_hSpellAtlas = BGFX_INVALID_HANDLE;
 		if(bgfx::isValid(m_hTriangle))
@@ -1089,74 +1094,142 @@ public:
 
 	bgfx::FrameBufferHandle GetWorldFB() { return m_hWorldFB; }
 	BOOL HasShadow() { return m_bShadow; }
+	UINT m_vSPELLS[SpellFX::phases] = {};		// pictures drawn of each SpellFX::Phase, for PerfLog
 
 private:
-	// One instanced draw before TAA and bloom. No scene copy or draw on idle frames.
+	// Three instanced draws before TAA and bloom. No scene copy or draw on idle frames.
 	void DrawSpells(const NEXTVIEW& next)
 	{
 		const auto& frame = m_vWORLD.spells;
 		if (!frame.count || m_vOPT.m_fSpellEffects <= 0.f || m_vOPT.m_nDebug ||
-			!bgfx::isValid(m_hSpellAtlas) || !bgfx::isValid(m_hSpellVB)) return;
+			!bgfx::isValid(m_hSpellAtlas) || !bgfx::isValid(m_hSpellVB) || !bgfx::isValid(m_hSpellBook)) return;
 
 		// Indexed by SpellFX::School. Leave headroom for the original SFX and bloom.
 		static constexpr float tint[][3] = {
-			{0,0,0}, {1.95f,.38f,.055f}, {.21f,.91f,1.65f}, {.47f,.36f,1.75f},
+			{0,0,0}, {1.95f,.62f,.12f}, {.21f,.91f,1.65f}, {.47f,.36f,1.75f},
 			{1.46f,1.04f,.36f}, {.76f,.16f,1.39f}, {1.56f,.12f,.29f},
 			{.08f,1.18f,1.45f}, {1.03f,.32f,1.64f}, {.15f,1.39f,.68f}, {1.29f,.65f,.2f} };
-		struct Instance { float pos[4], color[4], params[4]; };
-		constexpr unsigned maxSparks = 18;
-		Instance batch[SpellFX::capacity * (maxSparks + 2)];
-		unsigned count = 0;
 		const unsigned quality = TMin(frame.quality, 2u);
 		const float bend = quality ? m_vOPT.m_fSpellRefraction : 0.f;
 		unsigned lights = 2 + quality * 2;
 		unsigned cores = 4 + quality * 4;
+
+		const D3DXVECTOR3 eye = GetCamera();
+		const D3DMATRIX& m = m_vWORLD.m_vVIEW;
+		const SpellFX::View look = {{eye.x, eye.y, eye.z}, {m._11, m._21, m._31}, {m._12, m._22, m._32},
+			m_fTime, m_vOPT.m_fSpellEffects, quality};
+		auto& batch = m_vSpells;
+		batch.clear();
 		for (unsigned i = 0; i < frame.count && cores; ++i)
 		{
 			const auto& e = frame.events[i];
-			const D3DXVECTOR3 pos(e.x, e.y, e.z);
-			if (!InView(pos, e.radius * 2.4f)) continue;
-			const auto& rgb = tint[unsigned(e.element)];
-			const auto delta = pos - GetCamera();
-			const float dist = D3DXVec3LengthSq(&delta);
-			const int sparks = dist > 28.f*28.f ? 3 : int(4 + 7 * quality);
-			const int first = lights && dist < 32.f*32.f ? -2 : -1;
-			if (first == -2) --lights;
-			--cores;
-			for (int layer = first; layer < sparks; ++layer)
+			const bool rain = e.phase == SpellFX::Phase::Rain;
+			const D3DXVECTOR3 pos(e.x, e.y + (rain ? 4.f : 0.f), e.z);
+			if (rain)
 			{
-				auto& item = batch[count++];
-				Set(item.pos, e.x, e.y, e.z, e.radius);
-				Set(item.color, rgb[0], rgb[1], rgb[2], e.strength * m_vOPT.m_fSpellEffects);
-				Set(item.params, float(e.phase), e.progress, float(e.element), float(layer) + fmodf(e.seed,251.f)/252.f);
+				// Include the full shaft, lateral drift and glowing tails even when the floor is off-screen.
+				const float half = .5f * (e.rainHeight() + 5.f);
+				const float reach = e.radius + 3.5f;
+				if (!InView(D3DXVECTOR3(e.x, e.y + half, e.z), sqrtf(half * half + reach * reach))) continue;
 			}
+			else if (!InView(pos, e.radius * 2.4f)) continue;
+			const bool real = e.element == SpellFX::School::Fire || e.element == SpellFX::School::Frost;
+			const auto& rgb = tint[unsigned(e.element)];
+			const auto delta = pos - eye;
+			const float dist = D3DXVec3LengthSq(&delta);
+			const bool seal = (e.painted && e.phase == SpellFX::Phase::Charge) ||
+				(e.skillID == SpellFX::whirlwindSkill && e.phase == SpellFX::Phase::Ground);
+			const bool eruption = e.phase == SpellFX::Phase::Eruption;
+			const int sparks = real ? 0 : dist > 28.f*28.f ? 3 : int(4 + 7 * quality);
+			const int first = lights && dist < 40.f*40.f ? SpellFX::Light : SpellFX::Air;
+			if (first == SpellFX::Light) --lights;
+			--cores;
+			++m_vSPELLS[unsigned(e.phase)];
+			// A seal is the entire cast visual. Neither it nor the eruption needs an air layer.
+			const int end = seal || eruption ? SpellFX::Air : sparks;
+			for (int layer = seal ? SpellFX::Light : first; layer < end; ++layer)
+			{
+				SpellFX::Card item;
+				// The ground of a real spell is at the feet, not at the hands.
+				const bool feet = real && layer == SpellFX::Light && e.phase == SpellFX::Phase::Charge;
+				Set(item.pos, e.x, e.y - (feet ? e.floor : 0.f), e.z, e.radius);
+				Set(item.color, rgb[0], rgb[1], rgb[2], e.strength * m_vOPT.m_fSpellEffects);
+				if (eruption) item.color[0] = SpellFX::Batches::opening(e.progress * e.seconds);
+				else if (e.painted) Set(item.color, 2.f, .035f, .075f, item.color[3]);
+				Set(item.params, float(e.phase), e.progress, float(e.element), float(seal ? SpellFX::Seal : layer) + fmodf(e.seed,251.f)/252.f);
+				batch.ground.push_back(item);
+			}
+			if (real) batch.add(e, look);
 		}
-		if (!count) return;
-		count = bgfx::getAvailInstanceDataBuffer(count, sizeof(Instance));
-		if (!count) return;
+		if (batch.ground.empty() && batch.front.empty() && batch.ice.empty()) return;
+		batch.sort(look);
 
-		bgfx::InstanceDataBuffer instances;
-		bgfx::allocInstanceDataBuffer(&instances, count, sizeof(Instance));
-		memcpy(instances.data, batch, count * sizeof(Instance));
 		const auto view = next(m_hColorFB, 0, 0, m_nWidth, m_nHeight);
 		bgfx::setViewTransform(view, &m_vWORLD.m_vVIEW, &m_vWORLD.m_vPROJ);
-		if (bend > 0.f)
+		const bool copy = bend > 0.f || !batch.ice.empty();
+		if (copy)
 		{
 			bgfx::TextureRegion dest, src;
 			dest.init(m_hCopy);
 			src.init(m_hColor);
 			bgfx::blit(view, dest, src);
 		}
-		const float params[] = {frame.aimX, frame.aimY, m_fTime, bend};
-		bgfx::setUniform(m_hSpell, params);
-		bgfx::setUniform(m_hCAM, m_vCAM, 6);
-		bgfx::setTexture(0, m_hSDEPTH, m_hDepth, POINT_CLAMP);
-		bgfx::setTexture(1, m_hSCOLOR, bend > 0.f ? m_hCopy : m_hSpellAtlas, LINEAR_CLAMP);
-		bgfx::setTexture(2, m_hSSpell, m_hSpellAtlas, LINEAR_CLAMP);
-		bgfx::setVertexBuffer(0, m_hSpellVB);
-		bgfx::setInstanceDataBuffer(&instances);
-		bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
-		bgfx::submit(view, m_hSpellProgram);
+		const D3DXVECTOR3 sun = -GetSun();
+		const float params[] = {frame.aimX, frame.aimY, m_fTime, bend, sun.x, sun.y, sun.z, 0.f};
+		auto submit = [&](const auto& items, bgfx::VertexBufferHandle mesh, bgfx::ProgramHandle program)
+		{
+			const uint32_t size = sizeof(items[0]);
+			const uint32_t count = bgfx::getAvailInstanceDataBuffer(uint32_t(items.size()), size);
+			if (!count) return;
+			bgfx::InstanceDataBuffer instances;
+			bgfx::allocInstanceDataBuffer(&instances, count, size);
+			memcpy(instances.data, items.data(), size_t(count) * size);
+			bgfx::setUniform(m_hSpell, params, 2);
+			bgfx::setUniform(m_hCAM, m_vCAM, 6);
+			bgfx::setUniform(m_hTONE, m_vTONE, 3);
+			bgfx::setTexture(0, m_hSDEPTH, m_hDepth, POINT_CLAMP);
+			bgfx::setTexture(1, m_hSCOLOR, copy ? m_hCopy : m_hSpellAtlas, LINEAR_CLAMP);
+			bgfx::setTexture(2, m_hSSpell, m_hSpellAtlas, LINEAR_CLAMP);
+			bgfx::setTexture(3, m_hSSpellBook, m_hSpellBook, BGFX_SAMPLER_UVW_CLAMP);
+			bgfx::setVertexBuffer(0, mesh);
+			bgfx::setInstanceDataBuffer(&instances);
+			bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+			bgfx::submit(view, program);
+		};
+		// Marks on the ground and bent air, then the ice, then fire, mist and sparks in front of it.
+		submit(batch.ground, m_hSpellVB, m_hSpellProgram);
+		submit(batch.ice, m_hCrystalVB, m_hIceProgram);
+		submit(batch.front, m_hSpellVB, m_hFlowProgram);
+	}
+
+	// Fire, smoke and mist as Tools/SpellSim burnt them: 3 layers of 2048 x 2048 in BC5 with all
+	// mipmaps, light and temperature first, then sunlight and opacity.
+	// An empty picture takes their place if the file is not there.
+	void LoadSpellBook()
+	{
+		constexpr uint16_t side = 2048;
+		uint32_t bytes = 0;
+		for (uint32_t s = side; s; s /= 2)
+			bytes += 6 * TMax(1u, s / 4) * TMax(1u, s / 4) * 16;
+
+		const char* path = "Data\\SFX\\SpellFX.bc5";
+		const bgfx::Memory* data = nullptr;
+		if (FILE* file = fopen(path, "rb"))
+		{
+			data = bgfx::alloc(bytes);
+			const bool whole = fread(data->data, 1, bytes, file) == bytes;
+			fclose(file);
+			if (whole && bgfx::isTextureValid(0, false, 6, bgfx::TextureFormat::BC5, BGFX_TEXTURE_NONE))
+			{
+				m_hSpellBook = bgfx::createTexture2D(side, side, true, 6, bgfx::TextureFormat::BC5, BGFX_TEXTURE_NONE, data);
+				m_bSpellBook = true;
+				return;
+			}
+		}
+		m_bSpellBook = false;
+		data = bgfx::alloc(6 * 4);
+		memset(data->data, 0, data->size);
+		m_hSpellBook = bgfx::createTexture2D(1, 1, false, 6, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_NONE, data);
 	}
 
 	static constexpr uint32_t LINEAR_CLAMP = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_MIP_POINT;
@@ -1889,7 +1962,11 @@ private:
 		SpellFX::makeAtlas(pixels->data);
 		m_hSpellAtlas = bgfx::createTexture2D(SpellFX::atlasSize, SpellFX::atlasSize, false, 1,
 			bgfx::TextureFormat::R8, 0, pixels);
-		m_hSpell = Uniform("u_spell", 1);
+		const auto crystal = SpellFX::crystalMesh();
+		m_hCrystalVB = bgfx::createVertexBuffer(bgfx::copy(crystal.data(), uint32_t(crystal.size() * sizeof(float))), vLAYOUT);
+		LoadSpellBook();
+		m_hSSpellBook = Uniform("s_spellBook", 1, bgfx::UniformType::Sampler);
+		m_hSpell = Uniform("u_spell", 2);
 		m_hSSpell = Uniform("s_spellAtlas", 1, bgfx::UniformType::Sampler);
 		MakeGround();
 
@@ -1950,6 +2027,8 @@ private:
 		m_hMISTUPPROGRAM = Program( "post_vs", "post_mistup_fs");
 		m_hSANDPROGRAM = Program( "post_sand_vs", "post_sand_fs");
 		m_hSpellProgram = Program("post_spell_vs", "post_spell_fs");
+		m_hIceProgram = Program("post_ice_vs", "post_ice_fs");
+		m_hFlowProgram = Program("post_flow_vs", "post_flow_fs");
 		m_hFALLPROGRAM = Program( "post_fall_vs", "post_fall_fs");
 		m_hGRASSPROGRAM = Program( "post_grass_vs", "post_grass_fs");
 		m_vSHADOWPROGRAM[0] = Program( "post_shadow_vs_00", "post_shadow_fs");
@@ -2126,10 +2205,14 @@ private:
 	bgfx::IndexBufferHandle m_hSandIB = BGFX_INVALID_HANDLE;
 	bgfx::UniformHandle m_hSAND;
 	bgfx::ProgramHandle m_hSANDPROGRAM;
-	bgfx::ProgramHandle m_hSpellProgram;
+	SpellFX::Batches m_vSpells;
+	bool m_bSpellBook = false;
+	bgfx::ProgramHandle m_hSpellProgram, m_hIceProgram, m_hFlowProgram;
+	bgfx::VertexBufferHandle m_hCrystalVB = BGFX_INVALID_HANDLE;
+	bgfx::TextureHandle m_hSpellBook = BGFX_INVALID_HANDLE;
 	bgfx::VertexBufferHandle m_hSpellVB = BGFX_INVALID_HANDLE;
 	bgfx::TextureHandle m_hSpellAtlas = BGFX_INVALID_HANDLE;
-	bgfx::UniformHandle m_hSpell, m_hSSpell;
+	bgfx::UniformHandle m_hSpell, m_hSSpell, m_hSSpellBook;
 	BOOL m_bMistMap = FALSE;
 	bgfx::TextureHandle m_hMistMap = BGFX_INVALID_HANDLE;
 	bgfx::TextureHandle m_hMistTex;

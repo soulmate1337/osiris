@@ -59,7 +59,8 @@ public sealed record SkillTemplate(
     // m_bCanLearn: a skill of the class's tree (the tournament character gets them all at their top level).
     byte CanLearn = 0,
     // m_wUseItem (TSKILLCHART.wItemID): the item an act skill spends (CS_ACTITEMSUSE).
-    ushort UseItem = 0)
+    ushort UseItem = 0,
+    byte HitInit = 0, byte HitInc = 0)
 {
     /// <summary>MAGIC_TYPE MTYPE_EFC (NetCode.h): how many missiles a skill fires at once.</summary>
     public const byte MtypeEfc = 36;

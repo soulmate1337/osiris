@@ -16,6 +16,101 @@ public class FinishSkillTests
     private const byte SdtAbility = 1, SaOnce = 0, SviDecrease = 2, SattPhysic = 1, MtypeHp = 14;
     private const ushort Sid = 200;
 
+    private static SkillTemplate Whirlwind(byte chance = 100)
+    {
+        var skill = DrainSkill(418) with { HitInit = chance, HitInc = 10, ReuseDelay = 16000 };
+        skill.Data.Clear();
+        return skill;
+    }
+
+    [Fact]
+    public async Task Whirlwind_PullsFiveNearestDistinctEnemies_OnceAtCasterPosition()
+    {
+        var mobs = Enumerable.Range(1, 6).Select(i => Mob((uint)(100 + i))).ToArray();
+        for (int i = 0; i < mobs.Length; i++) mobs[i].PosX += i + 1;
+        var (h, s, c) = await Setup(Whirlwind(), mobs);
+        s.Char!.Hp = 100;
+        var targets = mobs.Reverse().Select(m => (m.Id, OtMon)).Append((101u, OtMon)).ToArray();
+        await h.Service.DispatchClientAsync(s, FinishSkill(1, 418, targets));
+        Assert.Empty(c.WithId(Msg.CS_WARP_ACK));
+        await h.Service.DispatchClientAsync(s, MapTestHarness.SkillUseReq(1, 418, x: 900, z: 900, targets: targets));
+        await h.Service.DispatchClientAsync(s, FinishSkill(1, 418, targets));
+        await h.Service.DispatchClientAsync(s, FinishSkill(1, 418, targets));
+        var ids = c.WithId(Msg.CS_WARP_ACK).Select(bytes =>
+        {
+            var r = new PacketReader(bytes);
+            uint id = r.ReadUInt32();
+            Assert.Equal(OtMon, r.ReadByte());
+            Assert.Equal(0u, r.ReadUInt32());
+            Assert.Equal(100f, r.ReadFloat());
+            Assert.Equal(0f, r.ReadFloat());
+            Assert.Equal(100f, r.ReadFloat());
+            return id;
+        });
+        Assert.Equal(new uint[] { 101, 102, 103, 104, 105 }, ids.Order());
+    }
+
+    [Fact]
+    public async Task Whirlwind_RechecksRadiusAndExcludesImmuneAndFriendlyTargets()
+    {
+        var edge = Mob(101); edge.PosZ += 8;
+        var moved = Mob(102);
+        var immune = Mob(103); immune.ChartId = 30756;
+        var ally = Mob(104, country: 0);
+        var (h, s, c) = await Setup(Whirlwind(), edge, moved, immune, ally);
+        s.Char!.Hp = 100;
+        s.Char.Country = 0;
+        s.Char.AidCountry = TcontryN;
+        (uint, byte)[] targets = [(101, OtMon), (102, OtMon), (103, OtMon), (104, OtMon)];
+        await h.Service.DispatchClientAsync(s, MapTestHarness.SkillUseReq(1, 418, targets: targets));
+        moved.PosX += 8.1f;
+        await h.Service.DispatchClientAsync(s, FinishSkill(1, 418, targets));
+        Assert.Equal(101u, new PacketReader(Assert.Single(c.WithId(Msg.CS_WARP_ACK))).ReadUInt32());
+    }
+
+    private sealed class FixedRoll(int roll) : Random
+    {
+        public override int Next(int maxValue) => Math.Min(roll, maxValue - 1);
+    }
+
+    [Fact]
+    public async Task Whirlwind_RejectsAnotherSenderAndExpiredOrRepeatedHits()
+    {
+        var (h, s, c) = await Setup(Whirlwind(), Mob(101));
+        var (stranger, _) = await h.EnterAsync(2, 2, 2, x: 104, z: 100);
+        s.Char!.Hp = 100;
+        var cast = MapTestHarness.SkillUseReq(1, 418, targets: [(101, OtMon)]);
+        var hit = FinishSkill(1, 418, (101, OtMon));
+        await h.Service.DispatchClientAsync(stranger, cast);
+        await h.Service.DispatchClientAsync(s, hit);
+        Assert.Empty(c.WithId(Msg.CS_WARP_ACK));
+        await h.Service.DispatchClientAsync(s, cast);
+        Assert.NotNull(c.Last(Msg.CS_SKILLUSE_ACK));
+        h.Service.NowMs += 3001;
+        await h.Service.DispatchClientAsync(s, hit);
+        Assert.Empty(c.WithId(Msg.CS_WARP_ACK));
+    }
+
+    [Theory]
+    [InlineData(1, 69, 1)]
+    [InlineData(1, 70, 0)]
+    [InlineData(2, 70, 1)]
+    public async Task Whirlwind_UsesChartChanceAndSendsOnlyToEnemyPlayer(byte level, int roll, int count)
+    {
+        var (h, s, c) = await Setup(Whirlwind(70));
+        var (enemy, victim) = await h.EnterAsync(2, 2, 2, x: 104, z: 100);
+        s.Char!.Hp = enemy.Char!.Hp = 100;
+        s.Char.Skills.Single(k => k.SkillId == 418).Level = level;
+        s.Char.Country = 0;
+        enemy.Char.Country = 1;
+        s.Char.AidCountry = enemy.Char.AidCountry = TcontryN;
+        h.Service.CombatRng = new FixedRoll(roll);
+        await h.Service.DispatchClientAsync(s, MapTestHarness.SkillUseReq(1, 418, targets: [(2, OtPc)]));
+        await h.Service.DispatchClientAsync(s, FinishSkill(1, 418, (2, OtPc), (2, OtPc)));
+        Assert.Equal(count, victim.WithId(Msg.CS_WARP_ACK).Count());
+        Assert.Empty(c.WithId(Msg.CS_WARP_ACK));
+    }
+
     // A deterministic skill: MTYPE_HP drain of 20 (no AP−DP roll), so damage is exact.
     private static SkillTemplate DrainSkill(ushort id = Sid, ushort mapId = 0xFFFF, byte positive = 0)
     {

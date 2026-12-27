@@ -41,7 +41,9 @@ public sealed partial class MapService
         if (power is null) ch.EnterBattle(NowMs, RecoverInit);
         target.EnterBattle(NowMs, RecoverInit);                                          // CTPlayer::Defend ChgMode(MT_BATTLE)
 
-        byte hitType = forceMiss ? HtMiss : IsGuildSkill(skillId) ? HtNormal : HitTypeVsPlayer(CombatRng, p.Crit, p.AttackLevel);   // a guild skill always hits (C++ GetAtkHitType)
+        bool whirlwind = attackType == OtPc && skillId == CaptivatingWhirlwind && tpl != null;
+        byte hitType = forceMiss ? HtMiss : whirlwind ? WhirlwindHit(tpl!, level) :
+            IsGuildSkill(skillId) ? HtNormal : HitTypeVsPlayer(CombatRng, p.Crit, p.AttackLevel);
         uint maxHp = MaxHpFor(target), maxMp = MaxMpFor(target);
         var def = DamageTarget.Of(target, self: false, maxHp, maxMp, CombatRng, _templates, v => DistributeSkill(ts, target, v));
         var dmg = CalcDamage(p, def, tpl, level, hitType, isMagic, isLong);
@@ -91,6 +93,11 @@ public sealed partial class MapService
             if (hpmp) SendSelfHpMp(v, target.CharId, maxHp, target.Hp, maxMp, target.Hp != 0 ? target.Mp : 0);
         }
 
+        if (whirlwind && hitType != HtMiss && !dmg.Blocked && target.Hp > 0)
+        {
+            PetRiding(ts, target, 0);
+            PullToCaster(ts, ch, target.CharId, OtPc);
+        }
         if (hitType == HtMiss || target.Hp != 0 || hpBefore == 0) return;
         if (target.DuelId != 0 && DuelLose(ts, target, hostId)) return;              // a duel's loser does not die
         PlayerDied(target, viewers);

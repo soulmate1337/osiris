@@ -65,7 +65,9 @@ public sealed partial class MapService
             uint tid = r.ReadUInt32();      // dwTarget
             byte ttype = r.ReadByte();      // bTargetType
             byte isTarget = r.ReadByte();   // bIsTarget
-            if (isTarget != 0 && picked.Count < MaxTarget) picked.Add((tid, ttype));
+            // Whirlwind selects its five nearest valid targets after checking the whole area.
+            if (isTarget != 0 && (picked.Count < MaxTarget || (skillId == CaptivatingWhirlwind && attackType == OtPc)))
+                picked.Add((tid, ttype));
         }
         var targets = picked.ToArray();
 
@@ -88,6 +90,7 @@ public sealed partial class MapService
         }
         if (attackType != OtPc) return;
         if (_state.FindByChar(attackId) is not { State: EnterState.InGame, Char: { } ch } casterSession) return;
+        if (skillId == CaptivatingWhirlwind && (!ReferenceEquals(s, casterSession) || ch.Hp == 0)) return;
 
         // ---- skill known? (pATTACK->FindTSkill(wSkillID)) ----
         var skill = LearnedSkill(ch, skillId);
@@ -132,6 +135,12 @@ public sealed partial class MapService
 
         if (skill.Template is { } used) EraseBuffByAttack(casterSession, ch, used);   // C++ CSHandler.cpp:2971
         GuildSkillCast(ch, skillId, skill.Level);                                       // C++ CSHandler.cpp:2974: the guild's cooldown
+
+        if (skillId == CaptivatingWhirlwind)
+        {
+            (posX, posY, posZ) = (ch.PosX, ch.PosY, ch.PosZ);
+            targets = BeginWhirlwind(s, ch, targets);
+        }
 
         var ack = BuildCS_SKILLUSE_ACK(SkillUseResult.Success, attackId, attackType, skillId, actionId, actId, aniId,
             skill.Level, backSkill: 0, attackLevel, ch.Level, pysMin, pysMax, mgMin, mgMax,

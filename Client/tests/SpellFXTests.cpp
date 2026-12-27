@@ -1,5 +1,6 @@
 #include "../../Lib/Own/Engine Lib/Engine Lib/SpellFX.h"
 #include "../../Lib/Own/Engine Lib/Engine Lib/SpellAtlas.h"
+#include "../../Lib/Own/Engine Lib/Engine Lib/SpellDraw.h"
 #include <cassert>
 #include <fstream>
 
@@ -17,6 +18,8 @@ int main()
 	assert(school(607, 0, 5) == School::Sand);
 	assert(school(627, 0, 5) == School::Summon);
 	assert(school(643, 0, 5) == School::Spirit);
+	assert(unsigned(Phase::Eruption) + 1 == phases);
+	assert(replaced(318) && !replaced(317) && !replaced(0));
 
 	// Shipped chart: little-endian count, short ANSI name and 166 fixed bytes per row.
 	std::ifstream chart("Game/Tcd/TSkill.tcd", std::ios::binary);
@@ -39,6 +42,130 @@ int main()
 		if (element != School::None) ++covered;
 	}
 	assert(chart.peek() == EOF && covered == 123);
+
+	// Pillar of Lava opens the ground and raises the column on the same clock.
+	const auto pillar = look(Phase::Eruption, School::Fire, 1.8f, 0.f);
+	Event lava = {School::Fire, Phase::Eruption, 0, 0, 0, pillar.radius, .1f, 56, pillar.strength};
+	lava.seconds = pillar.duration * .001f;
+	lava.painted = true;
+	assert(Batches::opening(0.f) > 0.f);
+	assert(Batches::opening(.05f) > .8f);
+	assert(Batches::opening(.11f) == 1.f);
+	for (unsigned quality = 0; quality < 3; ++quality)
+	{
+		View view = {{0, 4, -16}, {1, 0, 0}, {0, 1, 0}, 0, 1.5f, quality};
+		Batches batch;
+		Event charge = lava;
+		charge.phase = Phase::Charge;
+		batch.add(charge, view);
+		assert(batch.front.empty() && batch.ice.empty());
+		charge.painted = false;
+		batch.add(charge, view);
+		assert(!batch.front.empty()); // Other fire spells still charge with flames.
+		batch.clear();
+		lava.progress = 0.f;
+		batch.add(lava, view);
+		assert(!batch.front.empty() && batch.front.front().params[3] == Pillar);
+		assert(batch.front.front().params[0] > .5f);
+		batch.clear();
+		lava.progress = .04f / lava.seconds;
+		batch.add(lava, view);
+		assert(!batch.ice.empty() && batch.front.front().params[0] > 6.f);
+		batch.clear();
+		lava.progress = .4f;
+		batch.add(lava, view);
+		bool wide = false;
+		for (const auto& c : batch.ice)
+		{
+			assert(c.look[3] < 0.f);
+			wide |= std::hypot(c.foot[0], c.foot[2]) > .7f * pillar.radius;
+		}
+		assert(wide && batch.ice.size() < Batches::maxIce);
+		for (const auto& card : batch.front)
+			assert(card.params[3] == Pillar || card.params[3] == Streak);
+		batch.clear();
+		lava.progress = 1.f;
+		batch.add(lava, view);
+		assert(batch.ice.empty() && batch.front.empty());
+	}
+
+	// Icy Air should stay planted at all detail levels and never submit a fog card.
+	assert(school(icyAirSkill, 0, 3) == School::Frost);
+	const auto field = look(Phase::Ground, School::Frost, 1.8f, 12.f);
+	Event air = {School::Frost, Phase::Ground, 0, 0, 9, field.radius, 0.f, 56, field.strength};
+	air.skillID = icyAirSkill;
+	air.seconds = field.duration * .001f;
+	for (unsigned quality = 0; quality < 3; ++quality)
+	{
+		View view = {{0, 4, 1}, {1, 0, 0}, {0, 1, 0}, 0, 1.5f, quality};
+		for (Phase phase : {Phase::Charge, Phase::Release, Phase::Flight, Phase::Impact, Phase::Ground})
+		{
+			Event pulse = air;
+			pulse.phase = phase;
+			pulse.progress = .04f;
+			Batches draw;
+			draw.add(pulse, view);
+			for (const Card& card : draw.front) assert(card.params[3] != Volume);
+			assert(!draw.ice.empty());
+		}
+		Batches early, held, end;
+		air.progress = .4f;
+		early.add(air, view);
+		air.progress = .7f;
+		held.add(air, view);
+		assert(early.ice.size() == held.ice.size() && held.ice.size() <= 30);
+		unsigned tall = 0;
+		for (size_t i = 0; i < held.ice.size(); ++i)
+		{
+			const auto& c = held.ice[i];
+			assert(c.foot[1] < 0.f && c.axis[1] < .95f && c.axis[1] > .5f);
+			assert(c.look[1] == 0.f);
+			for (int k = 0; k < 4; ++k)
+				assert(c.foot[k] == early.ice[i].foot[k] && c.axis[k] == early.ice[i].axis[k]);
+			if (c.foot[1] + c.axis[1] * c.foot[3] > 3.75f && c.axis[3] >= .5f) ++tall;
+		}
+		assert(tall >= 6);
+		air.progress = 1.f;
+		end.add(air, view);
+		assert(end.ice.empty() && end.front.empty());
+	}
+	air.skillID = whirlwindSkill;
+	air.progress = .12f;
+	Batches frost;
+	frost.add(air, {{0, 4, 1}, {1, 0, 0}, {0, 1, 0}, 0, 1.f, 2});
+	assert(frost.front.empty() && frost.ice.empty()); // only the terrain projection
+	air.skillID = 416;
+	frost.add(air, {{0, 4, 1}, {1, 0, 0}, {0, 1, 0}, 0, 1.f, 2});
+	assert(!frost.front.empty() && frost.front.front().params[3] == Volume);
+
+	// Ice Rain doubles its visible drop. The short hail on Ice Storm and both footprints stay put.
+	const auto hail = look(Phase::Rain, School::Frost, 0.f, 0.f);
+	Event rain = {School::Frost, Phase::Rain, 0, 0, 0, hail.radius, .22f, 20, hail.strength};
+	rain.seconds = hail.duration * .001f;
+	View distant = {{0, 4, -45}, {1, 0, 0}, {0, 1, 0}, 0, 1.5f, 2};
+	for (unsigned id : {416u, iceRainTick})
+	{
+		rain.skillID = static_cast<unsigned short>(id);
+		rain.progress = .22f;
+		Batches falling;
+		falling.add(rain, distant);
+		float top = 0.f;
+		for (const auto& c : falling.ice)
+			if (c.look[3] == 1.f) top = most(top, c.foot[1]);
+		assert(id == iceRainTick ? top > 23.f : top > 11.f && top < 14.f);
+		rain.progress = .77f;
+		Batches landed;
+		landed.add(rain, distant);
+		unsigned embedded = 0;
+		for (const auto& c : landed.ice)
+		{
+			if (c.look[3] != 1.f) continue;
+			Vec tip = Vec{c.foot[0], c.foot[1], c.foot[2]} + Vec{c.axis[0], c.axis[1], c.axis[2]} * c.foot[3];
+			assert(tip.y < 0.f && std::hypot(tip.x, tip.z) <= hail.radius + .15f);
+			++embedded;
+		}
+		assert(embedded > 0);
+	}
 
 	Frame frame;
 	for (unsigned i = 0; i < 100; ++i)

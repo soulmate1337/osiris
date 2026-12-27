@@ -318,7 +318,8 @@ public:
 		LPVECTOROBJSFX pTACTIONSFX,
 		DWORD dwFuncID,
 		BOOL bShow = TRUE,
-		DWORD dwCustomColor = 0x00000000);
+		DWORD dwCustomColor = 0x00000000,
+		BOOL bSoundOnly = FALSE);
 
 	void PlayRawSFX(
 		LPVECTOROBJSFX pTACTIONSFX,

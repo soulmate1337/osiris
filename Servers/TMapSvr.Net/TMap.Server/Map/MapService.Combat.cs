@@ -162,6 +162,12 @@ public sealed partial class MapService
         // Resolve the attacking skill (C++ FindTSkill(m_wTriggerID); for a basic attack triggerID == wSkillID) — or the one
         // FINISHSKILL decided on (a random pick, Deadly Poison's damage over time).
         var atkSkill = castSkill ?? LearnedSkill(ch, skillId);
+        if (skillId == CaptivatingWhirlwind)
+        {
+            if (attackId != ch.CharId || attackType != OtPc || castSkill != null || atkSkill?.Template == null ||
+                !ConsumeWhirlwindTarget(s, ch, targetId, targetType)) return;
+            (atkX, atkY, atkZ) = (ch.PosX, ch.PosY, ch.PosZ);
+        }
         // C++ OnCS_DEFEND_REQ (CSHandler.cpp:1626): a guild skill needs the guild and the duty, and never touches a monster.
         if (IsGuildSkill(skillId) && (targetType != OtPc || !CanCastGuildSkill(ch, skillId))) return;
 
@@ -260,7 +266,9 @@ public sealed partial class MapService
 
         // GetAtkHitType (on the defender = the monster): a level-scaled accuracy roll then a crit roll. Decided
         // ONCE per hit (C++ attacker-side, pre-Defend); every damage component then applies the same result.
-        byte hitType = forceMiss ? HtMiss : HitTypeVsMonster(CombatRng, _templates.Formula(isMagic ? FtypeMar : FtypePar),
+        bool whirlwind = attackType == OtPc && skillId == CaptivatingWhirlwind && atkTpl != null;
+        byte hitType = forceMiss ? HtMiss : whirlwind ? WhirlwindHit(atkTpl!, ackSkillLevel) :
+            HitTypeVsMonster(CombatRng, _templates.Formula(isMagic ? FtypeMar : FtypePar),
             attackerLevel, mon.Level, isMagic ? mon.GetMagicDefLevel() : mon.GetDefendLevel(), critRate, attackLevel);
 
         // ---- CalcDamage — the exec-aware per-data-row dispatch (HP/MP damage + heal/drain), or the basic
@@ -323,6 +331,9 @@ public sealed partial class MapService
             viewer.Send(defendAck);
             SendMonsterHpMp(viewer, mon);
         }
+
+        if (whirlwind && hitType != HtMiss && performed && mon.Hp > 0)
+            PullToCaster(_state.FindByChar(mon.HostId), owner, mon.Id, Monster.OtMon);
 
         // ---- death → despawn → respawn re-arm ----
         if (hitType != HtMiss && !corpse && mon.Hp == 0) OnMonsterDeath(mon, owner.CharId);

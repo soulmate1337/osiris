@@ -14584,8 +14584,9 @@ void CTClientGame::ShotSkill( LPTSKILL pTSKILL, CTClientObjBase * pTOBJ, LPTSKIL
 	try
 	{
 	AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Release);
+	bool bSpell = false;
 	if (pTSKILL->m_bRangeType == TSKILLRANGE_CIRCLE || pTSKILL->m_bRangeType == TSKILLRANGE_POINT)
-		AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Ground, nullptr, &pSKILLDATA->m_vTGROUND);
+		bSpell = AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Ground, nullptr, &pSKILLDATA->m_vTGROUND);
 	else if (pTSKILL->m_bRangeType == TSKILLRANGE_MCIRCLE)
 		AddSpellPulse(pTOBJ, pTSKILL, SpellFX::Phase::Ground);
 
@@ -14603,6 +14604,7 @@ void CTClientGame::ShotSkill( LPTSKILL pTSKILL, CTClientObjBase * pTOBJ, LPTSKIL
 				pTSFX->m_vGlobal._41 = pSKILLDATA->m_vTGROUND.x;
 				pTSFX->m_vGlobal._42 = pSKILLDATA->m_vTGROUND.y;
 				pTSFX->m_vGlobal._43 = pSKILLDATA->m_vTGROUND.z;
+				pTSFX->m_bSoundOnly = bSpell && SpellFX::replaced(pTSKILL->m_dwSFX[TSKILLSFX_DEFEND]);
 
 				pTSFX->InitSFX(
 					m_pDevice,
@@ -15334,7 +15336,9 @@ LRESULT CTClientGame::OnOBJMsg( LPOBJMSG pMSG)
 			{
 				pTOBJ->PlayTActionSFX(
 					&pTOBJ->m_vTGARBAGESFX,
-					pTSKILL->m_dwSFX[TSKILLSFX_ACT]);
+					pTSKILL->m_dwSFX[TSKILLSFX_ACT], TRUE, 0,
+					(pTSKILL->m_wSkillID == SpellFX::icyAirSkill || pTSKILL->m_wSkillID == SpellFX::whirlwindSkill) && SpellFX::shown() &&
+					(pTOBJ->m_bType == OT_PC || pTOBJ->m_bType == OT_SELF || pTOBJ->m_bType == OT_RECALL));
 
 			}
 

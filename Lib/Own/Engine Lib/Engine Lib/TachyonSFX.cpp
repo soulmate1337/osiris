@@ -146,6 +146,7 @@ BOOL CSFX::InitSFX( CD3DDevice *pDevice, LPSFX pSFX, DWORD dwID)
 
 			m_SRC.m_pSFX->m_vPFactor = m_vPFactor;
 			m_SRC.m_pSFX->m_vGlobal = m_vGlobal;
+			m_SRC.m_pSFX->m_bSoundOnly = m_bSoundOnly;
 
 			m_SRC.m_pSFX->InitSFX(
 				pDevice,
@@ -679,10 +680,24 @@ D3DXMATRIX CSFX::GetBillMatrix( CD3DCamera *pCamera, LPD3DXVECTOR3 pTarget)
 // CTachyonSFX Function...
 //////////////////////////////////////////////////////////////////
 
+// Whether this effect or a part of it plays a sound.
+static BOOL HasSound( LPSFX pSFX)
+{
+	if( pSFX->m_dwOBJFuncID || pSFX->m_dwACTFuncID || pSFX->m_dwANIFuncID )
+		return TRUE;
+
+	for( size_t i=0; i<pSFX->m_vSFX.size(); i++)
+		if( pSFX->m_vSFX[i] && HasSound(pSFX->m_vSFX[i]) )
+			return TRUE;
+
+	return pSFX->m_bSRCType == SFXSRC_SFX && pSFX->m_SRC.m_pSFX && HasSound(pSFX->m_SRC.m_pSFX);
+}
+
 CTachyonSFX::CTachyonSFX()
 {
 	m_bHasHost = FALSE;
 	m_bDeleted = FALSE;
+	m_bSoundOnly = FALSE;
 
 	m_pHost = NULL;
 	m_pSFX = NULL;
@@ -773,12 +788,16 @@ BOOL CTachyonSFX::InitSFX( CD3DDevice *pDevice, LPSFX pSFX, DWORD dwID)
 
 		for( int i=0; i<nCount; i++)
 		{
+			if( m_bSoundOnly && !HasSound(pSFX->m_vSFX[i]) )
+				continue;
+
 			if( pSFX->m_vSFX[i]->m_dwLodLevel >= m_dwGlobalLodLevel )
 			{
 				CTachyonSFX *pTSFX = new CTachyonSFX();
 
 				pTSFX->m_vPFactor = m_vPFactor;
 				pTSFX->m_vGlobal = m_vGlobal;
+				pTSFX->m_bSoundOnly = m_bSoundOnly;
 
 				pTSFX->InitSFX(
 					pDevice,
@@ -812,6 +831,7 @@ BOOL CTachyonSFX::InitSFX( CD3DDevice *pDevice, LPSFX pSFX, DWORD dwID)
 			{
 				m_SINGLE.m_vPFactor = m_vPFactor;
 				m_SINGLE.m_vGlobal = m_vGlobal;
+				m_SINGLE.m_bSoundOnly = m_bSoundOnly;
 
 				m_SINGLE.InitSFX( pDevice, pSFX, dwID);
 			}
@@ -1011,6 +1031,7 @@ void CTachyonSFX::Generate( CD3DDevice *pDevice, CD3DCamera *pCamera)
 	for( int i=0; i < count; i++)
 	{
 		CSFX *pSFX = new CSFX();
+		pSFX->m_bSoundOnly = m_bSoundOnly;
 
 		pSFX->m_dwLife = m_pSFX->m_dwPLifeTime;
 		switch(m_pSFX->m_bSprayType)

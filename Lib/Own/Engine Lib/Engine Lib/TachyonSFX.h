@@ -67,6 +67,7 @@ public:
 		//LPMESHVB m_pVB;
 	} m_SRC;
 
+	BYTE m_bSoundOnly = FALSE;
 	FLOAT m_SRC_VB_X;
 	FLOAT m_SRC_VB_Y;
 
@@ -182,6 +183,7 @@ public:
 
 	BYTE m_bHasHost;
 	BYTE m_bDeleted;
+	BYTE m_bSoundOnly;			// something else shows it (SpellFX::replaced)
 
 	BYTE m_bMaxAlpha;
 

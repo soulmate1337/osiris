@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "Resource.h"
 #include "TClientWnd.h"
 #include "TItemUpDlg.h"
@@ -2068,7 +2068,15 @@ int CTClientGame::OnCS_ACTION_ACK( CTachyonSession *pSession, CPacket *pPacket)
 		dwObjID,
 		bObjType);
 
-if (dwActID == -1 || 
+	auto playCast = [&](LPTSKILL skill)
+	{
+		const bool replaced = AddSpellPulse(pOBJ, skill, SpellFX::Phase::Charge);
+		// Preserve the spell's audio, but never layer its old cast visual over the Chakra.
+		pOBJ->PlayTActionSFX(&pOBJ->m_vTACTIONSFX, skill->m_dwSFX[TSKILLSFX_SPELL],
+			TRUE, 0, replaced && skill->m_wSkillID == 407);
+	};
+
+	if (dwActID == -1 ||
 		dwAniID == -1) //inherit
 	{
 		LPTSKILL pTSKILL = CTChart::FindTSKILLTEMP(wSkillID);
@@ -2118,10 +2126,7 @@ if (dwActID == -1 ||
 			}
 		}
 
-		AddSpellPulse(pOBJ, pTSKILL, SpellFX::Phase::Charge);
-		pOBJ->PlayTActionSFX(
-			&pOBJ->m_vTACTIONSFX,
-			pTSKILL->m_dwSFX[TSKILLSFX_SPELL]);
+		playCast(pTSKILL);
 
 		if( !pOBJ->IsBlock() )
 			pOBJ->SetTAction(bActionID);
@@ -2188,10 +2193,7 @@ if (dwActID == -1 ||
 
 						if(pTSKILL)
 						{
-							AddSpellPulse(pOBJ, pTSKILL, SpellFX::Phase::Charge);
-							pOBJ->PlayTActionSFX(
-								&pOBJ->m_vTACTIONSFX,
-								pTSKILL->m_dwSFX[TSKILLSFX_SPELL]);
+							playCast(pTSKILL);
 						}
 
 						if( !pOBJ->IsBlock() )
@@ -3241,10 +3243,12 @@ int CTClientGame::OnCS_DEFEND_ACK( CTachyonSession *pSession, CPacket *pPacket)
 		// NPRAGE		strDEBUG.Format("(Info) OnCS_DEFEND_ACK SkillID : %d, Skill Name : %s, AtkID : %d AtkNAME : %s, DefendName : %s, DefendID: %d", pTSKILL->m_wSkillID, pTSKILL->m_strNAME, pTATTACK->m_dwID, pTATTACK->GetName(), pTDEFEND->GetName(), pTDEFEND->m_dwID);
 	//			DebugMSG(strDEBUG, FALSE, TRUE, "SkillDebug.txt");
 
-				AddSpellPulse(pTATTACK, pTSKILL, SpellFX::Phase::Impact, pTDEFEND);
+				const bool bSpell = AddSpellPulse(pTATTACK, pTSKILL, SpellFX::Phase::Impact, pTDEFEND);
+				const DWORD dwHitSFX = pTSKILL->m_dwSFX[TSKILLSFX_DEFEND];
 				pTDEFEND->PlayTActionSFX(
 					&pTDEFEND->m_vTGARBAGESFX,
-					pTSKILL->m_dwSFX[TSKILLSFX_DEFEND]);
+					dwHitSFX, TRUE, 0,
+					bSpell && SpellFX::replaced(dwHitSFX));
 			}
 
 			if( wBackSkillID && pTDEFEND == m_pMainChar && pTATTACK )

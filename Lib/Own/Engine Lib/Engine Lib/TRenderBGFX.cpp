@@ -19,6 +19,7 @@
 #include "TD3D9.h"
 #include <TRenderDevice.h>
 #include "SpellAtlas.h"
+#include "SpellDraw.h"
 #include "TThread.h"
 #include "TPerfLap.h"
 #include "TString.h"
@@ -2364,7 +2365,10 @@ namespace
 			m_dwWorldFXFrame = g_dwFrame;
 
 			if( m_bWorldFX || m_pRTARGET != m_pBACKBUF || !m_vPOSTFX.IsWanted() )
+			{
+				SpellFX::shown() = false;
 				return FALSE;
+			}
 
 			m_bWorldFX = m_vPOSTFX.Begin( vWORLD, m_pBACKBUF->m_vDESC.Width, m_pBACKBUF->m_vDESC.Height, GetNextView());
 			m_bWorldFXDone = m_bWorldFX;
@@ -5696,6 +5700,10 @@ namespace
 						m_nDraws, m_nShadowDraws, m_nRefined, m_nBodies, m_nRockDraws, UINT(m_trees.size()), UINT(m_vWORKER.GetCount()));
 					for( int i=0; i<5; i++)
 						fprintf( pLOG, "  %s\n", v.m_vLINE[i]);
+					UINT *pSPELLS = m_vPOSTFX.m_vSPELLS;
+					fprintf( pLOG, "  spells drawn: charge %u | release %u | flight %u | impact %u | ground %u | rain %u | eruption %u\n",
+						pSPELLS[0], pSPELLS[1], pSPELLS[2], pSPELLS[3], pSPELLS[4], pSPELLS[5], pSPELLS[6]);
+					memset( pSPELLS, 0, sizeof(m_vPOSTFX.m_vSPELLS));
 					fclose(pLOG);
 				}
 				m_dwPerfLog = GetTickCount() | 1;
