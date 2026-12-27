@@ -18,7 +18,7 @@ npm run dev             # http://localhost:5173
 The SA password is read from the repo-root `../.env` (`SA_PASSWORD`) — never hardcoded.
 
 ## Deployment
-On Easypanel it runs as the app `items` of the project `project_osiris`, built by the `Dockerfile` here (static files on nginx,
+On Easypanel it runs as the app `osiris_items` of the project `web_services`, built by the `Dockerfile` here (static files on nginx,
 port 80). The image takes the generated game data from `deploy/game-data.tar.gz`. After a new `npm run extract`, pack it again,
 commit it and deploy the app:
 ```bash
