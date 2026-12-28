@@ -26,3 +26,27 @@ npm run roundtrip   # parse + rewrite the .tif, must be byte-identical
 | `src/tif/cp949.ts` | CP949 encode/decode |
 | `scripts/extract-sprites.ts` | `TClientI.IDX` + `*Img.TIM` + `*Src.TIS` → PNG pages + `sprites.json` |
 | `vite.config.ts` | `/api/tif` (GET/PUT) and `/api/ids` |
+
+## Easypanel
+
+The [hosted editor](https://web-services-osiris-uieditor.ljvlqh.easypanel.host/) runs as
+`web_services / osiris_uieditor`. Sign in as `osiris` with the app's `UIEDITOR_PASSWORD`
+from **Environment**. The production server requires authentication for all routes.
+
+The app uses a Dockerfile build from an uploaded ZIP, HTTPS to container port 8080,
+and one replica with the persistent volume `ui-data` mounted at `/data`.
+The first launch copies the bundled UI into the empty volume. Ctrl+S updates
+`/data/TClientCmd.tif` for all users. Redeploying preserves edits. To retrieve
+the current file, open [the TIF endpoint](https://web-services-osiris-uieditor.ljvlqh.easypanel.host/api/tif)
+while signed in. Changes do not sync to Git or the local game.
+
+To update the upload, run these commands from `Tools/UiEditor` on Windows with Node 24+
+and the game data available, then upload `uieditor.zip` in the app's **Source** section and deploy.
+
+```powershell
+npm ci
+npm run sprites
+npm run seed
+npm run build
+tar.exe -a -cf uieditor.zip Dockerfile .dockerignore package.json package-lock.json tsconfig.json vite.config.ts index.html server.ts scripts src public/sprites seed
+```

@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "typecheck": "tsc",
     "sprites": "node scripts/extract-sprites.ts",
+    "seed": "node scripts/seed.ts",
     "roundtrip": "node scripts/roundtrip.ts"
   },
   "dependencies": {
