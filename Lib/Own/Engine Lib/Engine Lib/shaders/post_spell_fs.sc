@@ -114,36 +114,62 @@ vec4 torn(vec3 w, vec2 p, float t, float seed, float front)
 	return vec4(vec3(.045,.018,.024)*burnt*(1.0-hot) + lava + light,cover);
 }
 
-// Fold the six arms into one 30 degree sector. Intersect straight edges
-// for the tips and branches so even the thick inner facets stay pointed.
+// Each 30 degree sector runs from a primary arm to a narrower, interleaved arm.
 vec4 snowflake(vec2 p, float t, float power)
 {
 	float d = length(p);
-	vec2 q = abs(p);
+	float aa = clamp(fwidth(d)*.7,.001,.012);
+	if (d > 1.0) return vec4_splat(0.0);
+	// The flake keeps a clear gap to its frame.
+	vec2 q = abs(p)*1.04;
 	if (q.y > .5773503*q.x)
 		q = vec2(dot(q,vec2(.5,.8660254)),abs(dot(q,vec2(.8660254,-.5))));
 	float x = q.x, y = q.y;
-	float aa = clamp(fwidth(d)*.7,.001,.012);
-	float shaft = y*.66+abs(x-.86)*.32-.0448;
-	shaft = min(shaft,max(y-.032+.019*x,x-.88));
+	float shaft = y*.66+abs(x-.815)*.36-.039;
+	shaft = min(shaft,max(y-.029+.018*x,x-.82));
 	float fork = x-.64*y;
-	float branches = min(max(abs(fork-.39)-.022,y+.36*x-.49),
-		max(abs(fork-.64)-.016,y+.42*x-.51));
+	float branches = min(max(abs(fork-.35)-.019,y+.36*x-.435),
+		max(abs(fork-.53)-.017,y+.42*x-.475));
+	branches = min(branches,max(abs(fork-.69)-.012,y+.42*x-.445));
 	float facet = abs(.52*abs(x-.265)+y-.092)-.014;
-	float ridge = abs(.8660254*x+.5*y-.228)-.012;
+	float u = .8660254*x+.5*y, v = .5*x-.8660254*y;
+	float ridge = abs(u-.228)-.012;
+	float spoke = max(max(v-.015,.22-u),u-.78);
+	spoke = min(spoke,abs(v+.49*abs(u-.777)-.053)-.01);
+	spoke = min(spoke,max(abs(u-.72*v-.57)-.012,v+.26*u-.32));
 	float stroke = min(min(shaft,branches),min(facet,ridge));
-	// A segmented 24-sided rim marks the actual reach. Light travels inwards.
-	float rim = max(.991445*x+.130526*y,.92388*x+.382683*y);
-	float edge = max(abs(rim-.985)-.004,y-.42*x);
+	// Two continuous polygonal rails leave a gap between the tips and the boundary.
+	float rim = max(.991445*x+.130526*y,.92388*x+.382683*y)/1.04;
+	float edge = min(abs(rim-.964)-.026,abs(rim-.913)-.008);
+	edge = min(edge,min(y,v)+abs(rim-.938)-.034);
 	float ink = 1.0-smoothstep(-aa,aa,stroke);
+	float fine = 1.0-smoothstep(-aa,aa,spoke);
 	float outline = 1.0-smoothstep(-aa,aa,edge);
-	float pull = band(d-(1.0-smoothstep(.04,.55,t)),.11);
-	float halo = exp(-max(0.0,stroke)*42.0);
-	float reveal = 1.0-smoothstep(.0,.09,d-12.0*t);
+	float halo = exp(-max(0.0,min(min(stroke,spoke),edge))*62.0);
+	float reveal = 1.0-smoothstep(.0,.09,d-45.0*t);
 	float strength = power*reveal*(1.0-smoothstep(.997,1.0,d));
-	vec3 ice = mix(vec3(.075,.52,1.0),vec3(.69,1.05,1.2),smoothstep(-.004,.012,-stroke));
-	vec3 light = ice*ink*(.76+.55*pull) + vec3(.035,.31,.62)*(.52*halo+.85*outline+.26*pull);
-	return vec4(light*strength,min(.86,(ink*.72+.3*outline+.12*halo)*strength));
+	// The draught along the ground, with the wisps of SpellDraw.h: long streaks that run inwards in a spiral.
+	// Noise over the direction, not the angle, has no seam and never repeats on each arm.
+	float mist = 0.0;
+	if (t < .26)
+	{
+		float lead = 1.0-pow(clamp(t/.1,0.0,1.0),2.0);
+		float trail = 1.0-pow(clamp((t-.12)/.12,0.0,1.0),2.0);
+		float reach = log(d+.05);
+		float turn = .8*reach;
+		vec2 dir = p/max(d,.001);
+		vec2 ray = vec2(dot(dir,vec2(cos(turn),-sin(turn))),dot(dir,vec2(sin(turn),cos(turn))));
+		float run = 1.5*reach+26.0*t;
+		float drift = fbm(ray*4.2+run*vec2(.8,.5));
+		float streaks = fbm(ray*10.0+run*vec2(1.1,-.7)+drift*1.6);
+		mist = smoothstep(.34,.7,.4*drift+.6*streaks)*smoothstep(lead-.05,lead+.22,d+.05)*(1.0-smoothstep(trail-.35,trail,d));
+		mist *= smoothstep(0.0,.03,t)*(1.0-smoothstep(.88,.95,d));
+	}
+	vec3 ice = mix(vec3(.065,.4,.85),vec3(.55,.93,1.1),smoothstep(-.004,.013,-stroke));
+	vec3 light = mix(vec3(.12,.56,.94)*fine,ice,ink)*.75 + vec3(.025,.12,.23)*halo;
+	light += vec3(.28,.65,.95)*outline + vec3(.31,.59,.79)*mist;
+	float coverage = max(max(ink,.76*fine),outline)*.72+.1*halo+.4*mist;
+	return vec4(light*strength,min(.9,coverage*strength));
 }
 
 // Circle under the caster while a spell charges: two rings, turning rays between them.

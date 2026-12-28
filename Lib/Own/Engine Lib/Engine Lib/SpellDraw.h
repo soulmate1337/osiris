@@ -303,6 +303,67 @@ namespace SpellFX
 			embers(p + Vec{0, .28f, 0}, 2.8f, seconds, .8f, int(28 * share), e.seed, power, true);
 		}
 
+		void whirlwindMist(const Event& e, float share, float power)
+		{
+			// The vacuum: for half a second everything is torn in from the rim, one wisp after the other, ever
+			// faster and in a spiral, as the mist on the ground in snowflake(). At the caster it is sucked upwards.
+			if (e.progress >= .26f) return;
+			struct Path { Vec at, out; float u; };
+			auto path = [&](float t, float start, float length, float from, float angle, float height)
+			{
+				const float u = least(1.f, most(0.f, (t - start) / length)), fall = u * u;
+				const float r = e.radius * (from + (.05f - from) * fall), a = angle + 1.25f * fall * u;
+				const Vec out = {cosf(a), 0.f, sinf(a)};
+				return Path{{e.x + out.x * r, e.y + height, e.z + out.z * r}, out, u};
+			};
+			auto shown = [](float u) { return ramp(0.f, .22f, u) * (1.f - ramp(.8f, 1.f, u)); };
+
+			// Low banks fill the area, from the late pictures of the simulation: torn and translucent.
+			const int banks = 10 + int(10 * share);
+			for (int i = 0; i < banks; ++i)
+			{
+				const float angle = (i + .6f * dice(e.seed, i, 1)) * 6.2831853f / banks + e.seed;
+				const Path p = path(e.progress, .06f * dice(e.seed, i, 0), .13f, .82f + .16f * dice(e.seed, i, 4), angle, 0.f);
+				const float size = e.radius * (.24f + .1f * dice(e.seed, i, 2)) * (1.f - .6f * p.u * p.u);
+				volume(Mist, p.at + Vec{0, .6f * size, 0}, size, 31.f + 12.f * dice(e.seed, i, 3) + p.u * 18.f,
+					power * shown(p.u) * .5f, 1.f, true, i % 2, 0.f, .42f);
+			}
+			// Ribbons of mist above the ground, soft and long: overlapping pieces of the way behind them.
+			const int ribbons = 12 + int(22 * share);
+			for (int i = 0; i < ribbons; ++i)
+			{
+				const float angle = (i + .7f * dice(e.seed, i, 11)) * 6.2831853f / ribbons + e.seed + 2.f;
+				const float start = .1f * dice(e.seed, i, 10), from = .9f + .15f * dice(e.seed, i, 12);
+				const float height = .2f + 1.1f * dice(e.seed, i, 13), wide = .1f + .16f * dice(e.seed, i, 14);
+				auto at = [&](float t)
+				{
+					const Path p = path(t, start, .11f, from, angle, height);
+					return p.at + Vec{0, .9f * p.u * p.u * p.u * p.u, 0};
+				};
+				for (int k = 0; k < 5; ++k)
+				{
+					const float t = e.progress - .009f * k, u = (t - start) / .11f;
+					if (u <= 0.f || u >= 1.f) continue;
+					streak(at(t - .02f), at(t), wide * (1.f - .5f * u), {.26f, .46f, .6f}, power * .5f * ramp(.2f, .55f, u) * shown(u) * (1.f - .17f * k));
+				}
+			}
+			// Rime carried by the draught. Its tails lengthen as it speeds up.
+			const int grains = 30 + int(70 * share);
+			for (int i = 0; i < grains; ++i)
+			{
+				const float start = .12f * dice(e.seed, i, 5), from = 1.05f - .4f * dice(e.seed, i, 6);
+				const float height = .12f + 1.3f * dice(e.seed, i, 7) * dice(e.seed, i, 8);
+				auto at = [&](float t)
+				{
+					const Path p = path(t, start, .1f, from, i * 2.399963f + e.seed, height);
+					return p.at + Vec{0, 1.9f * p.u * p.u * p.u * p.u, 0};
+				};
+				const float u = (e.progress - start) / .1f;
+				if (u <= 0.f || u >= 1.f) continue;
+				streak(at(e.progress - .012f), at(e.progress), .013f + .017f * dice(e.seed, i, 9), {.7f, 1.05f, 1.35f}, power * .9f * shown(u));
+			}
+		}
+
 		void frost(const Event& e, const View& v, float share, float power)
 		{
 			const Vec p = {e.x, e.y, e.z};
@@ -313,7 +374,11 @@ namespace SpellFX
 				iceField(e, share, power, glow);
 				return;
 			}
-			if (e.skillID == whirlwindSkill && e.phase == Phase::Ground) return; // projected snowflake only
+			if (e.skillID == whirlwindSkill && e.phase == Phase::Ground)
+			{
+				whirlwindMist(e, share, power);
+				return;
+			}
 			if ((icyAir || e.skillID == whirlwindSkill) && e.phase == Phase::Impact)
 			{
 				// A short fracture on each victim, never another full field or fog bank.

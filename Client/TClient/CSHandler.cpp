@@ -2586,6 +2586,16 @@ int CTClientGame::OnCS_SKILLUSE_ACK( CTachyonSession *pSession, CPacket *pPacket
 
 				if( IsHostingOBJ( pATTACK->m_dwID, pATTACK->m_bType) && pTSkill )
 					ApplySkillTick(pATTACK, pTSkill);
+
+				// Captivating Whirlwind pulls right away instead of at the hit frame of its action, so nobody can
+				// interrupt it in between. The shot uses up the skill data: the frame itself then does nothing.
+				if( wSkillID == SpellFX::whirlwindSkill )
+				{
+					OBJMSG vSHOT;
+					vSHOT.m_pOBJ = (DWORD_PTR) pATTACK;
+					vSHOT.m_dwMSG = OM_SHOT;
+					OnOBJMsg(&vSHOT);
+				}
 			}
 			else if(IsHostingOBJ( pATTACK->m_dwID, pATTACK->m_bType))
 			{

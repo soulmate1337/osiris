@@ -129,11 +129,39 @@ int main()
 		end.add(air, view);
 		assert(end.ice.empty() && end.front.empty());
 	}
-	air.skillID = whirlwindSkill;
+	// The vacuum of Whirlwind: mist and grains of rime above the snowflake that only ever move
+	// towards the caster, at all detail levels, and are gone after two thirds of a second.
+	Event whirl = air;
+	whirl.skillID = whirlwindSkill;
+	whirl.radius = 8.f;
+	for (unsigned quality = 0; quality < 3; ++quality)
+	{
+		View view = {{0, 4, 1}, {1, 0, 0}, {0, 1, 0}, 0, 1.5f, quality};
+		auto distance = [&](const Card& c) { return hypotf(c.pos[0] - whirl.x, c.pos[2] - whirl.z); };
+		auto mean = [&](float progress)
+		{
+			Batches b;
+			whirl.progress = progress;
+			b.add(whirl, view);
+			assert(b.ice.empty() && !b.front.empty() && b.front.size() <= 290);
+			float sum = 0.f;
+			for (const Card& c : b.front)
+			{
+				assert(c.params[3] == Streak || (c.params[3] == Volume && c.params[1] >= 4.f)); // cold
+				assert(distance(c) < 1.3f * whirl.radius);
+				sum += distance(c);
+			}
+			return sum / b.front.size();
+		};
+		assert(mean(.03f) > .75f * whirl.radius); // in sight within 80 ms
+		assert(mean(.19f) < .5f * whirl.radius);
+		Batches clear;
+		whirl.progress = .26f;
+		clear.add(whirl, view);
+		assert(clear.front.empty() && clear.ice.empty());
+	}
 	air.progress = .12f;
 	Batches frost;
-	frost.add(air, {{0, 4, 1}, {1, 0, 0}, {0, 1, 0}, 0, 1.f, 2});
-	assert(frost.front.empty() && frost.ice.empty()); // only the terrain projection
 	air.skillID = 416;
 	frost.add(air, {{0, 4, 1}, {1, 0, 0}, {0, 1, 0}, 0, 1.f, 2});
 	assert(!frost.front.empty() && frost.front.front().params[3] == Volume);
